@@ -9,6 +9,7 @@ const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridg
 
 function exportContext(t) {
   const dom = new JSDOM(`<body>
+    <button id="wat-copy-conversation"></button>
     <button id="wat-export-load"></button><button id="wat-export-max"></button>
     <button id="wat-export-stop"></button><button id="wat-export-reset"></button>
     <button id="wat-export-txt"></button><button id="wat-export-html"></button>

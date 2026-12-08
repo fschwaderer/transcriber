@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.7.2
+// @version      0.7.3
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
@@ -18,7 +18,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.7.2";
+  const UI_VERSION = "0.7.3";
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -203,6 +203,7 @@
       #wat-clear,
       #wat-settings-toggle,
       #wat-export-toggle,
+      #wat-copy-conversation,
       #wat-toggle,
       #wat-logs-toggle,
       #wat-reset-position {
@@ -224,6 +225,7 @@
       #wat-clear,
       #wat-settings-toggle,
       #wat-export-toggle,
+      #wat-copy-conversation,
       #wat-toggle,
       #wat-reset-position {
         width: 26px;
@@ -239,6 +241,7 @@
       #wat-clear:hover,
       #wat-settings-toggle:hover,
       #wat-export-toggle:hover,
+      #wat-copy-conversation:hover,
       #wat-toggle:hover,
       #wat-logs-toggle:hover,
       #wat-reset-position:hover {
@@ -394,7 +397,8 @@
       #wat-system-status { display: inline-block; flex: 0 0 auto; width: 9px; height: 9px; border-radius: 50%; background: #dc3545; cursor: help; }
       #wat-system-status[data-state="online"] { background: #198754; box-shadow: 0 0 0 3px rgba(25,135,84,.12); }
       #wat-system-status:focus-visible { outline: 2px solid #495057; outline-offset: 4px; }
-      #wat-export-toggle { display: grid; place-items: center; }
+      #wat-export-toggle, #wat-copy-conversation { display: grid; place-items: center; }
+      #wat-copy-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
       #wat-settings[hidden] { display: none; }
       .wat-modal-layer[hidden] { display: none !important; }
       .wat-modal-layer { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .38); color: #222; font: 12px/1.5 Arial, sans-serif; }
@@ -619,10 +623,12 @@
           <div id="wat-actions">
             <button id="wat-reset-position" type="button" title="Voltar à posição original" aria-label="Voltar à posição original">↺</button>
             <button id="wat-export-toggle" type="button" title="Exportar conversa" aria-label="Exportar conversa" aria-haspopup="dialog" aria-controls="wat-export" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button>
+            <button id="wat-copy-conversation" type="button" title="Copiar conversa inteira e transcrições carregadas" aria-label="Copiar conversa inteira"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg></button>
             <button id="wat-settings-toggle" type="button" title="Configurações" aria-label="Abrir configurações" aria-haspopup="dialog" aria-controls="wat-settings" aria-expanded="false">⚙</button>
             <button id="wat-toggle" type="button" title="Minimizar painel" aria-label="Minimizar painel" aria-expanded="true">−</button>
           </div>
         </div>
+        <div id="wat-copy-status" role="status" aria-live="polite" hidden></div>
       </div>
       <section id="wat-settings" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-settings-heading">
         <div id="wat-settings-top"><h2 id="wat-settings-heading">Configurações</h2><button id="wat-settings-close" type="button" aria-label="Fechar configurações">Fechar</button></div>
@@ -748,6 +754,7 @@
     panel.querySelector("#wat-export-html").addEventListener("click", () => void exportConversation("html"));
     panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
     panel.querySelector("#wat-export-copy").addEventListener("click", () => void exportConversation("clipboard"));
+    panel.querySelector("#wat-copy-conversation").addEventListener("click", () => void exportConversation("clipboard", panel.querySelector("#wat-copy-status")));
     panel.querySelector("#wat-export-transcribe").addEventListener("click", () => queueExportAudios(false));
     panel.querySelector("#wat-export-retranscribe").addEventListener("click", () => queueExportAudios(true));
     panel.querySelector("#wat-history-select-all").addEventListener("change", (event) => {
@@ -1070,7 +1077,7 @@
     document.querySelector("#wat-export-max").disabled = conversationLoading || conversationPage?.hasMore === false;
     document.querySelector("#wat-export-stop").disabled = !conversationLoading || conversationStop;
     document.querySelector("#wat-export-reset").disabled = conversationLoading;
-    for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf", "#wat-export-copy"]) {
+    for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf", "#wat-export-copy", "#wat-copy-conversation"]) {
       document.querySelector(id).disabled = conversationLoading && conversationMessages.size === 0;
     }
     updateExportAudioControls();
@@ -1447,11 +1454,15 @@
       }
     });
   }
-  async function exportConversation(format) {
+  async function exportConversation(format, feedback) {
     if (exportBusy) return;
     syncActiveChat();
     const epoch = chatEpoch;
-    const status = document.querySelector("#wat-export-status");
+    const status = feedback || document.querySelector("#wat-export-status");
+    if (feedback) {
+      status.hidden = false;
+      status.textContent = "Copiando conversa…";
+    }
     exportBusy = true;
     try {
       if (!conversationMessages.size && !conversationLoading) await loadConversation(false);
@@ -1461,7 +1472,9 @@
         const count = conversationMessages.size;
         const content = buildConversationExport(false);
         await GM_setClipboard(content, "text");
-        if (epoch === chatEpoch) status.textContent = `${count} mensagem(ns) e as transcrições concluídas copiadas para a área de transferência. Cole com Ctrl+V. O conteúdo corresponde ao histórico carregado até o clique.`;
+        if (epoch === chatEpoch) status.textContent = feedback
+          ? `${count} mensagem(ns) carregada(s) e transcrições copiadas. Cole com Ctrl+V. Para incluir mais antigas, abra o painel de exportação.`
+          : `${count} mensagem(ns) e as transcrições concluídas copiadas para a área de transferência. Cole com Ctrl+V. O conteúdo corresponde ao histórico carregado até o clique.`;
         return;
       }
       const name = String(conversationPage.chatName || "Conversa");

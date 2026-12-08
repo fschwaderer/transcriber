@@ -145,7 +145,7 @@ test('buscas recebem respostas entre contextos isolados sem duplicar consultas',
 
 test('engrenagem centraliza configuracoes, status e versoes e salva modelo e idioma', async t => {
   const app = install(t);
-  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 4);
+  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 5);
   app.find('#wat-settings-toggle').click();
   await app.flush();
   assert.equal(app.find('#wat-settings').hidden, false);
@@ -171,7 +171,7 @@ test('cabecalho mostra exportacao apos reposicionar e status completo no indicad
   const app = install(t);
   await app.flush();
   const buttons = [...app.find('#wat-actions').querySelectorAll('button')].map(button => button.id);
-  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-settings-toggle', 'wat-toggle']);
+  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-copy-conversation', 'wat-settings-toggle', 'wat-toggle']);
   assert.ok(app.find('#wat-export-toggle svg'));
   assert.equal(app.find('#wat-export-toggle').getAttribute('aria-label'), 'Exportar conversa');
   assert.equal(app.find('#wat-summary'), null);
@@ -335,6 +335,23 @@ test('copia mensagens antigas e recentes com transcricoes sem gerar arquivo', as
   assert.match(text, /Cliente/);
   assert.match(text, /Duração: 0:12/);
   assert.match(app.find('#wat-export-status').textContent, /3 mensagem.*área de transferência.*Ctrl\+V/);
+});
+
+test('atalho do cabecalho copia sem abrir painel e mantem a copia no painel', async t => {
+  const app = install(t);
+  const shortcut = app.find('#wat-copy-conversation');
+  assert.equal(shortcut.parentElement.id, 'wat-actions');
+  assert.equal(shortcut.getAttribute('aria-label'), 'Copiar conversa inteira');
+  shortcut.click(); await app.flush();
+  assert.equal(app.copies.length, 1);
+  assert.match(app.copies[0].text, /Mensagem de texto/);
+  assert.equal(app.find('#wat-export').hidden, true);
+  assert.equal(app.find('#wat-copy-status').hidden, false);
+  assert.match(app.find('#wat-copy-status').textContent, /2 mensagem.*copiadas.*Ctrl\+V/);
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.copies.length, 2);
+  assert.equal(app.calls(), 1, 'Os dois botoes compartilham o historico carregado');
 });
 
 test('copiar carrega o primeiro lote e identifica audios ainda sem transcricao', async t => {

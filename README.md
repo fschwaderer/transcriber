@@ -80,9 +80,11 @@ As preferências ficam em `server/.settings.json`, neste computador, e têm prio
 
 O mesmo painel reúne o status do backend, ponte, motor, modelo atual, dispositivo, solicitações pendentes e tempo ativo; versões do painel, ponte, WA-JS, backend, Node.js, Python e Whisper; e os controles de logs e limpeza. **Atualizar status** consulta novamente essas informações. Use **Fechar**, **Esc** ou clique fora para voltar ao WhatsApp.
 
-As versões desta cópia são painel **0.7.2**, backend **0.2.0** e ponte **0.4.2**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
+As versões desta cópia são painel **0.7.3**, backend **0.2.0** e ponte **0.4.2**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
 
 ## Copiar a conversa e as transcrições sem baixar arquivo
+
+**Atalho:** clique no ícone de **duas folhas**, ao lado do ícone de exportação no cabeçalho do Transcritor. Ele copia imediatamente as mensagens carregadas e as transcrições concluídas, sem abrir o painel. A confirmação aparece logo abaixo dos ícones; cole com **Ctrl+V**. Se ainda não buscou mensagens, o primeiro lote será carregado. Para incluir mais antigas, use o painel abaixo, que continua disponível.
 
 1. Abra a conversa desejada no WhatsApp Web e clique no ícone **Exportar conversa**, no cabeçalho do Transcritor. O painel **Copiar ou exportar conversa** permite copiar sem gerar nenhum arquivo.
 2. Clique em **Carregar mais antigas** para ampliar o trecho, ou em **Carregar máximo retroativo** para buscar todo o histórico que o WhatsApp Web disponibilizar. Aguarde a busca terminar; **Parar busca** mantém as mensagens já carregadas.
@@ -94,7 +96,7 @@ A cópia inclui todas as mensagens carregadas até o clique, com remetentes, dat
 
 ## Exportar uma conversa com textos e áudios
 
-Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.7.2** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
+Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.7.3** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
 
 Se aparecer **ponte sem resposta**, o painel não conseguiu se comunicar com o script do WhatsApp; isso não depende do Python. As versões acima usam eventos do documento para atravessar os contextos isolados do Tampermonkey. A busca mostra se a ponte recebeu o pedido e se já está consultando o histórico. Se não houver confirmação, ela encerra em cinco segundos e libera os botões para tentar novamente.
 
