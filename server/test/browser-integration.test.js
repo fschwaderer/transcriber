@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const ui = readFileSync(new URL('../../browser/whatsapp-transcriber.user.js', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.js', import.meta.url), 'utf8');
 
-function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null } = {}) {
+function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null, transcriptionFailure = false } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
     url: 'https://web.whatsapp.com/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
@@ -19,6 +19,17 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
   let configuration = { model: 'small', language: 'pt' };
   const saves = [];
   const copies = [];
+  const files = [];
+  page.URL.createObjectURL = blob => {
+    const url = `blob:test-${files.length}`;
+    files.push({ blob, url });
+    return url;
+  };
+  page.URL.revokeObjectURL = () => {};
+  page.HTMLAnchorElement.prototype.click = function () {
+    const file = files.find(item => item.url === this.href);
+    if (file) file.filename = this.download;
+  };
   const status = () => ({ version: '0.2.0', settings: configuration, worker: { status: workerStatus, model: configuration.model, device: 'cpu', computeType: 'int8' }, pendingRequests: 0, uptimeSeconds: 60 });
   const setTimer = (callback, ms) => {
     const id = ++sequence;
@@ -50,7 +61,10 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       getMessages() {
         calls++;
         if (stuckHistory) return new Promise(() => {});
-        if (messageBatches) return Promise.resolve(messageBatches[Math.min(calls - 1, messageBatches.length - 1)]);
+        if (messageBatches) {
+          const batch = messageBatches[Math.min(calls - 1, messageBatches.length - 1)];
+          return batch instanceof Error ? Promise.reject(batch) : Promise.resolve(batch);
+        }
         return Promise.resolve([
           { id: 'false_123@c.us_audio', type: 'ptt', t: 100, duration: 12 },
           { id: 'false_123@c.us_text', type: 'chat', t: 101, body: 'Mensagem de texto' },
@@ -99,6 +113,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       const audio = options.data.get('audio');
       assert.equal(audio.size, 14);
       assert.equal(audio.type, 'audio/ogg');
+      if (transcriptionFailure) { options.onload({ status: 500, response: { success: false, error: 'Falha no áudio de teste' } }); return; }
       options.onload({ status: 200, response: { success: true, text: 'Transcricao confirmada' } });
     },
     ResizeObserver: class {
@@ -117,6 +132,15 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     uploads: () => uploads,
     saves,
     copies,
+    files,
+    async fileText(index = 0) {
+      return new Promise((resolve, reject) => {
+        const reader = new page.FileReader();
+        reader.onload = () => resolve(reader.result);
+        reader.onerror = () => reject(reader.error);
+        reader.readAsText(files[index].blob);
+      });
+    },
     progress,
     async flush() { await new Promise(resolve => setImmediate(resolve)); },
     fire(ms) {
@@ -145,7 +169,7 @@ test('buscas recebem respostas entre contextos isolados sem duplicar consultas',
 
 test('engrenagem centraliza configuracoes, status e versoes e salva modelo e idioma', async t => {
   const app = install(t);
-  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 5);
+  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 6);
   app.find('#wat-settings-toggle').click();
   await app.flush();
   assert.equal(app.find('#wat-settings').hidden, false);
@@ -171,7 +195,7 @@ test('cabecalho mostra exportacao apos reposicionar e status completo no indicad
   const app = install(t);
   await app.flush();
   const buttons = [...app.find('#wat-actions').querySelectorAll('button')].map(button => button.id);
-  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-copy-conversation', 'wat-settings-toggle', 'wat-toggle']);
+  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-copy-conversation', 'wat-quick-export', 'wat-settings-toggle', 'wat-toggle']);
   assert.ok(app.find('#wat-export-toggle svg'));
   assert.equal(app.find('#wat-export-toggle').getAttribute('aria-label'), 'Exportar conversa');
   assert.equal(app.find('#wat-summary'), null);
@@ -352,6 +376,102 @@ test('atalho do cabecalho copia sem abrir painel e mantem a copia no painel', as
   app.find('#wat-export-copy').click(); await app.flush();
   assert.equal(app.copies.length, 2);
   assert.equal(app.calls(), 1, 'Os dois botoes compartilham o historico carregado');
+});
+
+test('atalho TXT busca ate o fim, transcreve os audios e baixa um unico arquivo', async t => {
+  const app = install(t, { messageBatches: [
+    [{ id: 'false_123@c.us_recent', type: 'ptt', t: 300, duration: 12 }],
+    [{ id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Texto antigo' },
+      { id: 'false_123@c.us_audio', type: 'ptt', t: 200, duration: 12 }],
+    [{ id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Texto antigo' }],
+  ] });
+  const button = app.find('#wat-quick-export');
+  button.click(); button.click(); // Cancelar antes da busca terminar não baixa arquivos.
+  await app.flush();
+  assert.equal(app.files.length, 0);
+  button.click();
+  for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.calls(), 3);
+  assert.equal(app.uploads(), 2);
+  assert.equal(app.files.length, 1);
+  assert.match(app.files[0].filename, /^WhatsApp-Cliente-.*\.txt$/);
+  const content = await app.fileText();
+  assert.match(content, /3 mensagens \| 2 áudios \| 2 transcritos/);
+  assert.ok(content.indexOf('Texto antigo') < content.indexOf('Transcricao confirmada'));
+  assert.equal((content.match(/Transcricao confirmada/g) || []).length, 2);
+  assert.match(app.find('#wat-quick-export-status').textContent, /TXT baixado.*2\/2/);
+  assert.equal(button.textContent, 'TXT');
+  assert.equal(app.find('#wat-export').hidden, true);
+});
+
+test('novo TXT atualiza mensagens recentes e reaproveita transcricoes concluidas', async t => {
+  const old = { id: 'false_123@c.us_audio', type: 'ptt', t: 100, duration: 12 };
+  const app = install(t, { messageBatches: [[old], [old],
+    [{ id: 'false_123@c.us_new', type: 'chat', t: 200, body: 'Mensagem nova' }], [old], [old]] });
+  app.find('#wat-quick-export').click();
+  for (let i = 0; i < 100 && app.files.length < 1; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  app.find('#wat-quick-export').click();
+  for (let i = 0; i < 100 && app.files.length < 2; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.files.length, 2);
+  assert.match(await app.fileText(1), /Mensagem nova/);
+  assert.match(await app.fileText(1), /Transcricao confirmada/);
+  assert.equal(app.uploads(), 1, 'Transcricoes ja concluidas nao sao refeitas');
+  assert.equal(app.calls(), 5);
+});
+
+test('atalho TXT preserva mensagens e identifica audio que nao conseguiu transcrever', async t => {
+  const app = install(t, { transcriptionFailure: true });
+  app.find('#wat-quick-export').click();
+  for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.match(await app.fileText(), /Sem transcrição disponível nesta sessão/);
+  assert.match(app.find('#wat-quick-export-status').textContent, /0\/1.*falharam/);
+  assert.equal(app.uploads(), 1, 'Uma falha nao provoca tentativas infinitas');
+});
+
+test('atalho TXT baixa trecho preservado se falhar a busca de mensagens mais antigas', async t => {
+  const app = install(t, { messageBatches: [
+    [{ id: 'false_123@c.us_text', type: 'chat', t: 100, body: 'Trecho preservado' }],
+    new Error('Historico indisponivel'),
+  ] });
+  app.find('#wat-quick-export').click();
+  for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.match(await app.fileText(), /Trecho preservado/);
+  assert.match(app.find('#wat-quick-export-status').textContent, /Busca interrompida ou incompleta/);
+});
+
+test('atalho TXT permite cancelar uma busca travada sem baixar arquivo', async t => {
+  const app = install(t, { stuckHistory: true });
+  const button = app.find('#wat-quick-export');
+  button.click(); await app.flush();
+  assert.equal(button.textContent, '■');
+  button.click(); await app.flush();
+  assert.equal(button.textContent, 'TXT');
+  assert.equal(app.files.length, 0);
+  assert.match(app.find('#wat-quick-export-status').textContent, /cancelado/);
+  app.fire(20000); await app.flush();
+  assert.equal(app.files.length, 0);
+});
+
+test('trocar de conversa durante TXT automatico cancela o download', async t => {
+  const app = install(t);
+  const document = app.find('#wat-panel').ownerDocument;
+  const main = document.createElement('div');
+  main.id = 'main';
+  main.innerHTML = '<header><span title="Cliente" dir="auto">Cliente</span></header>';
+  document.body.append(main);
+  app.find('#wat-quick-export').click(); await app.flush();
+  main.querySelector('span').setAttribute('title', 'Outro contato');
+  app.fire(250); await app.flush();
+  assert.equal(app.files.length, 0);
+  assert.equal(app.find('#wat-quick-export').textContent, 'TXT');
+  assert.match(app.find('#wat-quick-export-status').textContent, /cancelado/);
 });
 
 test('copiar carrega o primeiro lote e identifica audios ainda sem transcricao', async t => {

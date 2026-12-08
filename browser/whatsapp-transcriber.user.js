@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.7.3
+// @version      0.7.4
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
@@ -18,7 +18,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.7.3";
+  const UI_VERSION = "0.7.4";
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -34,6 +34,7 @@
   let activeChatKey = "";
   let chatEpoch = 0;
   let exportBusy = false;
+  let quickExport = null;
   let conversationLoading = false;
   let conversationStop = false;
   let conversationRequest = null;
@@ -204,6 +205,7 @@
       #wat-settings-toggle,
       #wat-export-toggle,
       #wat-copy-conversation,
+      #wat-quick-export,
       #wat-toggle,
       #wat-logs-toggle,
       #wat-reset-position {
@@ -226,6 +228,7 @@
       #wat-settings-toggle,
       #wat-export-toggle,
       #wat-copy-conversation,
+      #wat-quick-export,
       #wat-toggle,
       #wat-reset-position {
         width: 26px;
@@ -242,6 +245,7 @@
       #wat-settings-toggle:hover,
       #wat-export-toggle:hover,
       #wat-copy-conversation:hover,
+      #wat-quick-export:hover,
       #wat-toggle:hover,
       #wat-logs-toggle:hover,
       #wat-reset-position:hover {
@@ -399,6 +403,8 @@
       #wat-system-status:focus-visible { outline: 2px solid #495057; outline-offset: 4px; }
       #wat-export-toggle, #wat-copy-conversation { display: grid; place-items: center; }
       #wat-copy-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
+      #wat-quick-export { font-size: 9px; font-weight: bold; }
+      #wat-quick-export-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
       #wat-settings[hidden] { display: none; }
       .wat-modal-layer[hidden] { display: none !important; }
       .wat-modal-layer { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .38); color: #222; font: 12px/1.5 Arial, sans-serif; }
@@ -624,11 +630,13 @@
             <button id="wat-reset-position" type="button" title="Voltar à posição original" aria-label="Voltar à posição original">↺</button>
             <button id="wat-export-toggle" type="button" title="Exportar conversa" aria-label="Exportar conversa" aria-haspopup="dialog" aria-controls="wat-export" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button>
             <button id="wat-copy-conversation" type="button" title="Copiar conversa inteira e transcrições carregadas" aria-label="Copiar conversa inteira"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg></button>
+            <button id="wat-quick-export" type="button" title="Baixar TXT completo: buscar mensagens antigas e transcrever áudios" aria-label="Baixar TXT completo">TXT</button>
             <button id="wat-settings-toggle" type="button" title="Configurações" aria-label="Abrir configurações" aria-haspopup="dialog" aria-controls="wat-settings" aria-expanded="false">⚙</button>
             <button id="wat-toggle" type="button" title="Minimizar painel" aria-label="Minimizar painel" aria-expanded="true">−</button>
           </div>
         </div>
         <div id="wat-copy-status" role="status" aria-live="polite" hidden></div>
+        <div id="wat-quick-export-status" role="status" aria-live="polite" hidden></div>
       </div>
       <section id="wat-settings" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-settings-heading">
         <div id="wat-settings-top"><h2 id="wat-settings-heading">Configurações</h2><button id="wat-settings-close" type="button" aria-label="Fechar configurações">Fechar</button></div>
@@ -755,6 +763,10 @@
     panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
     panel.querySelector("#wat-export-copy").addEventListener("click", () => void exportConversation("clipboard"));
     panel.querySelector("#wat-copy-conversation").addEventListener("click", () => void exportConversation("clipboard", panel.querySelector("#wat-copy-status")));
+    panel.querySelector("#wat-quick-export").addEventListener("click", () => {
+      if (quickExport) quickExport.cancel();
+      else void quickExportTxt();
+    });
     panel.querySelector("#wat-export-transcribe").addEventListener("click", () => queueExportAudios(false));
     panel.querySelector("#wat-export-retranscribe").addEventListener("click", () => queueExportAudios(true));
     panel.querySelector("#wat-history-select-all").addEventListener("change", (event) => {
@@ -989,6 +1001,7 @@
       queueItems.set(fullId, item);
     }
     item.busy = true;
+    item.completion = new Promise((resolve) => { item.resolveCompletion = resolve; });
     transcriptionQueue.push(item);
     updateHistorySelection();
     return true;
@@ -1072,13 +1085,13 @@
   }
 
   function updateConversationControls() {
-    document.querySelector("#wat-export-load").disabled = conversationLoading || conversationPage?.hasMore === false;
+    document.querySelector("#wat-export-load").disabled = !!quickExport || conversationLoading || conversationPage?.hasMore === false;
     document.querySelector("#wat-export-load").textContent = conversationPage ? "Carregar mais antigas" : "Carregar mensagens";
-    document.querySelector("#wat-export-max").disabled = conversationLoading || conversationPage?.hasMore === false;
+    document.querySelector("#wat-export-max").disabled = !!quickExport || conversationLoading || conversationPage?.hasMore === false;
     document.querySelector("#wat-export-stop").disabled = !conversationLoading || conversationStop;
-    document.querySelector("#wat-export-reset").disabled = conversationLoading;
+    document.querySelector("#wat-export-reset").disabled = !!quickExport || conversationLoading;
     for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf", "#wat-export-copy", "#wat-copy-conversation"]) {
-      document.querySelector(id).disabled = conversationLoading && conversationMessages.size === 0;
+      document.querySelector(id).disabled = !!quickExport || (conversationLoading && conversationMessages.size === 0);
     }
     updateExportAudioControls();
   }
@@ -1130,16 +1143,16 @@
         if (epoch !== chatEpoch) return;
         if (!conversationPage) conversationPhoto = captureContactPhoto(result.chatName)?.data || "";
         if (conversationPage && result.chatId !== conversationPage.chatId) throw new Error("A conversa mudou. Inicie uma nova busca.");
-        const previousSize = conversationMessages.size;
         for (const message of result.messages) {
           if (!conversationMessages.has(message.fullId)) conversationMessages.set(message.fullId, message);
         }
         // Evita repeticoes infinitas se o WhatsApp devolver o mesmo lote/cursor.
-        result.hasMore = result.hasMore && conversationMessages.size > previousSize && !conversationCursors.has(result.before);
+        result.hasMore = !!result.hasMore && !!result.before && result.messages.length > 0 && !conversationCursors.has(result.before);
         if (result.before) conversationCursors.add(result.before);
         conversationPage = result;
         updateConversationControls();
         status.textContent = `${result.chatName}: ${conversationMessages.size} mensagem(ns) carregada(s).`;
+        if (quickExport?.phase === "history") quickExport.status.textContent = `Buscando o máximo de mensagens… ${conversationMessages.size} carregada(s). Clique em ■ para cancelar.`;
         if (!maximum || !result.hasMore || conversationStop) break;
         await new Promise((resolve) => setTimeout(resolve, 250));
       } while (!conversationStop && epoch === chatEpoch);
@@ -1181,8 +1194,8 @@
     const a = document.querySelector("#wat-export-transcribe"),
       b = document.querySelector("#wat-export-retranscribe");
     if (!a || !b) return;
-    a.disabled = !pending;
-    b.disabled = audios.length === busy;
+    a.disabled = !!quickExport || !pending;
+    b.disabled = !!quickExport || audios.length === busy;
     a.textContent = `Transcrever pendentes (${pending})`;
     b.textContent = `Retranscrever todos (${audios.length - busy})`;
     document.querySelector("#wat-export-audio-status").textContent = `${done} transcrito(s) · ${busy} na fila/processando · ${pending} pendente(s).`;
@@ -1217,6 +1230,7 @@
     if (key === activeChatKey) return false;
     activeChatKey = key;
     chatEpoch++;
+    quickExport?.cancel();
     if (historyRequest) {
       clearTimeout(historyRequest.timeout);
       clearTimeout(historyRequest.connectionTimeout);
@@ -1454,14 +1468,85 @@
       }
     });
   }
+  function updateQuickExportProgress() {
+    if (quickExport?.phase !== "transcribing") return;
+    const audios = quickExport.audios;
+    const busy = audios.filter((m) => queueItems.get(m.fullId)?.busy).length;
+    const done = audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
+    quickExport.status.textContent = `Preparando TXT: ${conversationMessages.size} mensagem(ns), ${done}/${audios.length} áudio(s) transcrito(s), ${busy} na fila/processando. Clique em ■ para cancelar.`;
+  }
+
+  async function quickExportTxt() {
+    if (quickExport || exportBusy) return;
+    syncActiveChat();
+    const status = document.querySelector("#wat-quick-export-status");
+    status.hidden = false;
+    if (conversationLoading) {
+      status.textContent = "Há uma busca em andamento. Aguarde ou pare a busca no painel antes de iniciar o TXT completo.";
+      return;
+    }
+    const button = document.querySelector("#wat-quick-export");
+    const epoch = chatEpoch;
+    let cancelWait;
+    const cancelled = new Promise((resolve) => { cancelWait = resolve; });
+    const operation = {
+      phase: "history", status, audios: [], cancelled: false,
+      cancel() {
+        operation.cancelled = true;
+        conversationStop = true;
+        cancelWait();
+        status.textContent = "TXT automático cancelado. O histórico foi preservado; áudios já na fila continuam. Nenhum arquivo será baixado.";
+      },
+    };
+    const stillCurrent = () => !operation.cancelled && epoch === chatEpoch && !syncActiveChat();
+    quickExport = operation;
+    button.textContent = "■";
+    button.title = "Cancelar TXT automático";
+    button.setAttribute("aria-label", "Cancelar TXT automático");
+    updateConversationControls();
+    status.textContent = "Buscando o máximo de mensagens da conversa aberta… Clique em ■ para cancelar.";
+    try {
+      // Recomeça nas mais recentes, preservando mensagens e transcrições já obtidas.
+      conversationPage = null;
+      conversationCursors.clear();
+      await Promise.race([loadConversation(true), cancelled]);
+      if (!stillCurrent()) return;
+      if (!conversationMessages.size) throw new Error(document.querySelector("#wat-export-status").textContent || "Nenhuma mensagem disponível.");
+      const incomplete = conversationPage?.hasMore !== false;
+      operation.phase = "transcribing";
+      operation.audios = exportAudios();
+      for (const message of operation.audios) {
+        if (typeof queueItems.get(message.fullId)?.transcription !== "string") enqueueAudio(message, true);
+      }
+      updateQuickExportProgress();
+      const pending = operation.audios.map((m) => queueItems.get(m.fullId)).filter((item) => item?.busy).map((item) => item.completion);
+      void processQueue();
+      await Promise.race([Promise.all(pending), cancelled]);
+      if (!stillCurrent()) return;
+      const done = operation.audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
+      const count = conversationMessages.size;
+      const downloaded = await exportConversation("txt", status);
+      if (downloaded && stillCurrent()) status.textContent = `TXT baixado: ${count} mensagem(ns), ${done}/${operation.audios.length} áudio(s) transcrito(s).${incomplete ? " Busca interrompida ou incompleta; foi salvo o trecho disponível." : " Histórico máximo disponibilizado pelo WhatsApp Web."}${done < operation.audios.length ? " Áudios que falharam estão identificados no arquivo; tente novamente para completá-los." : ""}`;
+    } catch (error) {
+      if (stillCurrent()) status.textContent = `Não foi possível preparar o TXT: ${error.message}`;
+    } finally {
+      if (quickExport === operation) quickExport = null;
+      button.textContent = "TXT";
+      button.title = "Baixar TXT completo: buscar mensagens antigas e transcrever áudios";
+      button.setAttribute("aria-label", "Baixar TXT completo");
+      updateConversationControls();
+    }
+  }
+
   async function exportConversation(format, feedback) {
+    if (quickExport && feedback !== quickExport.status) return false;
     if (exportBusy) return;
     syncActiveChat();
     const epoch = chatEpoch;
     const status = feedback || document.querySelector("#wat-export-status");
     if (feedback) {
       status.hidden = false;
-      status.textContent = "Copiando conversa…";
+      status.textContent = format === "clipboard" ? "Copiando conversa…" : "Gerando arquivo…";
     }
     exportBusy = true;
     try {
@@ -1493,6 +1578,7 @@
         downloadBlob(new Blob(["\uFEFF", content.replace(/\r?\n/g, "\r\n")], { type: format === "html" ? "text/html;charset=utf-8" : "text/plain;charset=utf-8" }), filename);
       }
       status.textContent = `Arquivo ${format.toUpperCase()} gerado. ${format === "pdf" ? (photo ? "Foto incluída." : "Foto não disponível ou desativada.") : ""}`;
+      return true;
     } catch (error) {
       if (epoch === chatEpoch) status.textContent = format === "clipboard" ? `Não foi possível copiar a conversa: ${error.message}` : error.message;
     } finally {
@@ -1543,6 +1629,11 @@
   function setItemState(item, status, text = "", canRetry = false) {
     item.canRetry = canRetry;
     item.busy = !canRetry && !status.startsWith("📝");
+    if (!item.busy) {
+      item.resolveCompletion?.();
+      item.resolveCompletion = null;
+      updateQuickExportProgress();
+    }
     updateHistorySelection();
     const statusElement = item.element.querySelector(".wat-status");
     const textElement = item.element.querySelector(".wat-text");

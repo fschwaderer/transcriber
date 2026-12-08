@@ -27,7 +27,7 @@ function exportContext(t) {
   vm.runInContext(`
     const conversationMessages = new Map(), conversationCursors = new Set(), queueItems = new Map();
     let conversationPage = null, conversationLoading = false, conversationStop = false, conversationRequest = null;
-    let conversationPhoto = '', activeChatKey = '', chatEpoch = 0, exportBusy = false;
+    let conversationPhoto = '', activeChatKey = '', chatEpoch = 0, exportBusy = false, quickExport = null;
     const UI_VERSION = 'test';
     ${ui.slice(ui.indexOf('  function updateConversationControls()'), ui.indexOf('  function createQueueItem('))}
   `, context);

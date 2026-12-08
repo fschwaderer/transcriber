@@ -80,7 +80,7 @@ As preferências ficam em `server/.settings.json`, neste computador, e têm prio
 
 O mesmo painel reúne o status do backend, ponte, motor, modelo atual, dispositivo, solicitações pendentes e tempo ativo; versões do painel, ponte, WA-JS, backend, Node.js, Python e Whisper; e os controles de logs e limpeza. **Atualizar status** consulta novamente essas informações. Use **Fechar**, **Esc** ou clique fora para voltar ao WhatsApp.
 
-As versões desta cópia são painel **0.7.3**, backend **0.2.0** e ponte **0.4.2**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
+As versões desta cópia são painel **0.7.4**, backend **0.2.0** e ponte **0.4.2**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
 
 ## Copiar a conversa e as transcrições sem baixar arquivo
 
@@ -94,9 +94,19 @@ As versões desta cópia são painel **0.7.3**, backend **0.2.0** e ponte **0.4.
 
 A cópia inclui todas as mensagens carregadas até o clique, com remetentes, datas, horários e transcrições concluídas, em texto simples. Se nenhum histórico estiver carregado, o primeiro lote é buscado automaticamente. Para incluir mensagens mais antigas, carregue-as antes de copiar novamente. O WhatsApp Web pode disponibilizar apenas parte da conversa; o programa não recupera mensagens apagadas. A cópia substitui o conteúdo anterior da área de transferência.
 
+## TXT completo com um clique
+
+1. Abra a conversa individual ou grupo desejado e clique em **TXT**, ao lado do ícone de copiar no cabeçalho do Transcritor.
+2. Deixe essa conversa aberta. O programa busca o máximo de mensagens antigas disponível, transcreve os áudios pendentes e aguarda a fila terminar. Transcrições já concluídas são reutilizadas. O progresso aparece abaixo dos ícones; conversas grandes podem demorar bastante.
+3. Ao terminar, o arquivo TXT é baixado automaticamente, normalmente para **Downloads**. Ele contém remetentes, datas, horários, mensagens e transcrições em ordem cronológica. Cada nova execução também consulta as mensagens recentes.
+
+Durante a preparação, **TXT** vira **■**: clique novamente para cancelar o download automático. O histórico carregado é preservado e os áudios já na fila continuam sendo processados. Trocar de conversa cancela o download automático para não misturar contatos. Os controles manuais do painel continuam disponíveis após a operação.
+
+O atalho trabalha com a **conversa aberta**, não com todas as conversas da conta. O máximo é limitado pelo histórico e pelas mídias que o WhatsApp Web disponibilizar. Se parte da busca ou alguma transcrição falhar, ele salva o trecho obtido e informa a limitação; áudios sem transcrição ficam identificados no arquivo. Sem mensagens disponíveis, nenhum arquivo é baixado.
+
 ## Exportar uma conversa com textos e áudios
 
-Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.7.3** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
+Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.7.4** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
 
 Se aparecer **ponte sem resposta**, o painel não conseguiu se comunicar com o script do WhatsApp; isso não depende do Python. As versões acima usam eventos do documento para atravessar os contextos isolados do Tampermonkey. A busca mostra se a ponte recebeu o pedido e se já está consultando o histórico. Se não houver confirmação, ela encerra em cinco segundos e libera os botões para tentar novamente.
 
