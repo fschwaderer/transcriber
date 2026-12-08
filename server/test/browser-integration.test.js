@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const ui = readFileSync(new URL('../../browser/whatsapp-transcriber.user.js', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.js', import.meta.url), 'utf8');
 
-function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped' } = {}) {
+function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
     url: 'https://web.whatsapp.com/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
@@ -50,6 +50,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       getMessages() {
         calls++;
         if (stuckHistory) return new Promise(() => {});
+        if (messageBatches) return Promise.resolve(messageBatches[Math.min(calls - 1, messageBatches.length - 1)]);
         return Promise.resolve([
           { id: 'false_123@c.us_audio', type: 'ptt', t: 100, duration: 12 },
           { id: 'false_123@c.us_text', type: 'chat', t: 101, body: 'Mensagem de texto' },
@@ -69,7 +70,10 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     console: page.console, crypto: page.crypto, Blob: page.Blob, URL: page.URL,
     FormData: page.FormData, setTimeout: setTimer, clearTimeout: clearTimer,
     setInterval() {}, clearInterval() {}, atob: page.atob.bind(page),
-    GM_setClipboard(text, type) { copies.push({ text, type }); },
+    GM_setClipboard(text, type) {
+      if (clipboardError) throw new Error('Acesso à área de transferência negado');
+      copies.push({ text, type });
+    },
     GM_xmlhttpRequest(options) {
       if (backendOffline) { options.onerror(); return; }
       if (options.url.endsWith('/settings')) {
@@ -257,8 +261,8 @@ test('painel central mantem foco e fecha pelo fundo sem apagar conteudo', async 
   assert.equal(page.document.activeElement, close);
   await app.flush();
   close.dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
-  assert.equal(page.document.activeElement.id, 'wat-export-html');
-  app.find('#wat-export-html').dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(page.document.activeElement.id, 'wat-export-copy');
+  app.find('#wat-export-copy').dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
   assert.equal(page.document.activeElement, close);
   app.find('#wat-export-layer').click();
   assert.equal(app.find('#wat-export').hidden, true);
@@ -305,6 +309,59 @@ test('audio selecionado atravessa contextos e e transcrito uma unica vez', async
   assert.equal(copy.textContent, 'Copiado!');
   app.fire(2500);
   assert.equal(copy.textContent, 'Copiar');
+});
+
+test('copia mensagens antigas e recentes com transcricoes sem gerar arquivo', async t => {
+  const app = install(t, { messageBatches: [
+    [{ id: 'false_123@c.us_audio', type: 'ptt', t: 200, duration: 12 },
+      { id: 'false_123@c.us_text', type: 'chat', t: 300, body: 'Mensagem recente' }],
+    [{ id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Mensagem antiga' }],
+  ] });
+  app.find('#wat-export-toggle').click();
+  assert.equal(app.find('#wat-export-copy').disabled, true, 'Aguarda o primeiro lote');
+  await app.flush();
+  assert.equal(app.find('#wat-export-copy').disabled, false);
+  app.find('#wat-export-load').click(); await app.flush();
+  app.find('#wat-export-transcribe').click();
+  for (let i = 0; i < 50 && app.find('#wat-count-done').textContent !== '1'; i++) await app.flush();
+  assert.equal(app.find('#wat-count-done').textContent, '1');
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.copies.length, 1);
+  assert.equal(app.copies[0].type, 'text');
+  const text = app.copies[0].text;
+  assert.match(text, /3 mensagens \| 1 áudios \| 1 transcritos/);
+  assert.ok(text.indexOf('Mensagem antiga') < text.indexOf('Transcricao confirmada'));
+  assert.ok(text.indexOf('Transcricao confirmada') < text.indexOf('Mensagem recente'));
+  assert.match(text, /Cliente/);
+  assert.match(text, /Duração: 0:12/);
+  assert.match(app.find('#wat-export-status').textContent, /3 mensagem.*área de transferência.*Ctrl\+V/);
+});
+
+test('copiar carrega o primeiro lote e identifica audios ainda sem transcricao', async t => {
+  const app = install(t);
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.calls(), 1);
+  assert.equal(app.copies.length, 1);
+  assert.match(app.copies[0].text, /Mensagem de texto/);
+  assert.match(app.copies[0].text, /Sem transcrição disponível nesta sessão/);
+});
+
+test('falha na area de transferencia permite tentar copiar novamente', async t => {
+  const app = install(t, { clipboardError: true });
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.copies.length, 0);
+  assert.match(app.find('#wat-export-status').textContent, /Não foi possível copiar.*Acesso/);
+  assert.equal(app.find('#wat-export-copy').disabled, false);
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.calls(), 1, 'Preserva o historico carregado para tentar de novo');
+  assert.match(app.find('#wat-export-status').textContent, /Não foi possível copiar/);
+});
+
+test('copiar conversa vazia nao substitui a area de transferencia', async t => {
+  const app = install(t, { messageBatches: [[]] });
+  app.find('#wat-export-copy').click(); await app.flush();
+  assert.equal(app.copies.length, 0);
+  assert.match(app.find('#wat-export-status').textContent, /Nenhuma mensagem disponível/);
 });
 
 test('ponte ausente encerra buscas e libera botoes em cinco segundos', async t => {

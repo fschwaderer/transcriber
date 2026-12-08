@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.7.1
+// @version      0.7.2
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
@@ -18,7 +18,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.7.1";
+  const UI_VERSION = "0.7.2";
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -680,8 +680,8 @@
         <button id="wat-history-submit" type="button" disabled>Transcrever selecionados (0)</button>
         </div>
         <section id="wat-export" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-export-heading">
-          <div id="wat-export-top"><h2 id="wat-export-heading">Exportar conversa</h2><button id="wat-export-close" type="button" aria-label="Fechar exportação">Fechar</button></div>
-          <p>Exporte mensagens e transcrições em ordem cronológica, com identificação dos remetentes.</p>
+          <div id="wat-export-top"><h2 id="wat-export-heading">Copiar ou exportar conversa</h2><button id="wat-export-close" type="button" aria-label="Fechar exportação">Fechar</button></div>
+          <p>Copie ou exporte as mensagens e transcrições carregadas em ordem cronológica, com identificação dos remetentes.</p>
           <div id="wat-export-summary"><span><strong id="wat-count-msg">0</strong>Mensagens</span><span><strong id="wat-count-audio">0</strong>Áudios</span><span><strong id="wat-count-done">0</strong>Transcritos</span></div>
           <div class="wat-export-section"><h3>1. Histórico da conversa</h3>
           <div class="wat-export-actions">
@@ -693,12 +693,14 @@
           <div class="wat-export-section"><h3>2. Transcrições dos áudios</h3>
           <div class="wat-export-actions"><button id="wat-export-transcribe" type="button" disabled>Transcrever pendentes</button><button id="wat-export-retranscribe" type="button" disabled>Retranscrever todos</button></div>
           <p id="wat-export-audio-status" role="status">Carregue o histórico para localizar áudios.</p></div>
-          <div class="wat-export-section"><h3>3. Exportar arquivo</h3>
+          <div class="wat-export-section"><h3>3. Copiar ou baixar</h3>
           <label><input id="wat-export-photo" type="checkbox" checked> Incluir foto do contato no PDF, se disponível</label>
           <div class="wat-export-actions" style="margin-top:12px">
           <button id="wat-export-pdf" type="button">Baixar PDF</button>
           <button id="wat-export-txt" type="button">Baixar TXT</button>
-          <button id="wat-export-html" type="button">Baixar HTML</button></div>
+          <button id="wat-export-html" type="button">Baixar HTML</button>
+          <button id="wat-export-copy" type="button">Copiar conversa e transcrições</button></div>
+          <p>Para copiar mensagens mais antigas, use “Carregar mais antigas” ou “Carregar máximo retroativo” antes de copiar. Use “Transcrever pendentes” e aguarde a fila terminar para incluir os áudios. Depois, cole com Ctrl+V onde desejar.</p>
           <p id="wat-export-hint">O PDF é baixado diretamente, sem abrir a impressão. Se não houver histórico carregado, serão buscadas as últimas mensagens. Áudios sem transcrição serão identificados. O histórico disponível pode ser parcial.</p></div>
         </section>
       </div>
@@ -745,6 +747,7 @@
     panel.querySelector("#wat-export-txt").addEventListener("click", () => void exportConversation("txt"));
     panel.querySelector("#wat-export-html").addEventListener("click", () => void exportConversation("html"));
     panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
+    panel.querySelector("#wat-export-copy").addEventListener("click", () => void exportConversation("clipboard"));
     panel.querySelector("#wat-export-transcribe").addEventListener("click", () => queueExportAudios(false));
     panel.querySelector("#wat-export-retranscribe").addEventListener("click", () => queueExportAudios(true));
     panel.querySelector("#wat-history-select-all").addEventListener("change", (event) => {
@@ -1067,7 +1070,7 @@
     document.querySelector("#wat-export-max").disabled = conversationLoading || conversationPage?.hasMore === false;
     document.querySelector("#wat-export-stop").disabled = !conversationLoading || conversationStop;
     document.querySelector("#wat-export-reset").disabled = conversationLoading;
-    for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf"]) {
+    for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf", "#wat-export-copy"]) {
       document.querySelector(id).disabled = conversationLoading && conversationMessages.size === 0;
     }
     updateExportAudioControls();
@@ -1452,8 +1455,15 @@
     exportBusy = true;
     try {
       if (!conversationMessages.size && !conversationLoading) await loadConversation(false);
-      if (epoch !== chatEpoch || syncActiveChat()) throw new Error("Conversa alterada. Exporte novamente.");
-      if (!conversationPage || !conversationMessages.size) throw new Error("Nenhuma mensagem disponível para exportação.");
+      if (epoch !== chatEpoch || syncActiveChat()) throw new Error("Conversa alterada. Copie ou exporte novamente.");
+      if (!conversationPage || !conversationMessages.size) throw new Error("Nenhuma mensagem disponível para copiar ou exportar.");
+      if (format === "clipboard") {
+        const count = conversationMessages.size;
+        const content = buildConversationExport(false);
+        await GM_setClipboard(content, "text");
+        if (epoch === chatEpoch) status.textContent = `${count} mensagem(ns) e as transcrições concluídas copiadas para a área de transferência. Cole com Ctrl+V. O conteúdo corresponde ao histórico carregado até o clique.`;
+        return;
+      }
       const name = String(conversationPage.chatName || "Conversa");
       const filename = `WhatsApp-${name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 100)}-${new Date().toISOString().slice(0, 10)}.${format}`;
       const freshPhoto = captureContactPhoto(name);
@@ -1471,7 +1481,7 @@
       }
       status.textContent = `Arquivo ${format.toUpperCase()} gerado. ${format === "pdf" ? (photo ? "Foto incluída." : "Foto não disponível ou desativada.") : ""}`;
     } catch (error) {
-      status.textContent = error.message;
+      if (epoch === chatEpoch) status.textContent = format === "clipboard" ? `Não foi possível copiar a conversa: ${error.message}` : error.message;
     } finally {
       exportBusy = false;
     }

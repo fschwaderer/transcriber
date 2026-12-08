@@ -12,7 +12,7 @@ function exportContext(t) {
     <button id="wat-export-load"></button><button id="wat-export-max"></button>
     <button id="wat-export-stop"></button><button id="wat-export-reset"></button>
     <button id="wat-export-txt"></button><button id="wat-export-html"></button>
-    <button id="wat-export-pdf"></button><button id="wat-export-transcribe"></button>
+    <button id="wat-export-pdf"></button><button id="wat-export-copy"></button><button id="wat-export-transcribe"></button>
     <button id="wat-export-retranscribe"></button><input id="wat-export-photo" type="checkbox">
     <span id="wat-count-msg"></span><span id="wat-count-audio"></span><span id="wat-count-done"></span>
     <p id="wat-export-status"></p><p id="wat-export-audio-status"></p>
