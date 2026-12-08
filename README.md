@@ -7,18 +7,25 @@ Este guia foi escrito para quem nunca programou. Você não precisa abrir um ter
 ## O que você precisa
 
 - Um computador **Intel ou AMD com Windows 10 ou 11 de 64 bits (x64)**. Esta instalação não atende Windows de 32 bits nem Windows ARM.
-- Google Chrome ou Microsoft Edge e uma conta do WhatsApp.
+- Google Chrome ou Microsoft Edge e uma conta do WhatsApp. O Edge já vem no Windows; se preferir, [baixe o Chrome pelo site oficial](https://www.google.com/chrome/), abra o arquivo baixado e siga a instalação.
 - Internet para instalar e baixar o modelo de transcrição na primeira utilização.
 - Espaço livre para o programa, suas dependências e o modelo; reserve alguns GB. O desempenho depende do computador.
 
 O instalador baixa **Node.js 22** e, se não encontrar um Python 3.13 x64 instalado, **Python 3.13.17 de 64 bits**, sem exigir que você escolha as versões. O Python novo fica numa pasta própria do usuário e o Node fica dentro do projeto. Uma instalação existente de Python 3.13 x64 pode ser reutilizada; não é preciso desinstalar outras versões.
 
+Para conferir seu computador, clique com o botão direito no **Iniciar** (símbolo do Windows na barra inferior), abra **Sistema** e procure **Tipo de sistema**. Deve informar sistema operacional de 64 bits e processador baseado em x64. Este passo a passo é para Windows; os arquivos `.bat` não instalam o programa em macOS ou Linux.
+
+Você instalará duas partes: o programa que transcreve no computador (etapas 1 e 2) e os botões que aparecem no WhatsApp Web (etapa 3). Faça as etapas na ordem e use sempre o mesmo navegador.
+
 ## 1. Baixar e guardar o programa
 
 1. Abra [a página do projeto no GitHub](https://github.com/fschwaderer/transcriber).
 2. Clique no botão verde **Code** e depois em **Download ZIP**. Também pode [baixar o ZIP diretamente](https://github.com/fschwaderer/transcriber/archive/refs/heads/main.zip).
-3. Abra a pasta **Downloads**, clique com o botão direito no ZIP e escolha **Extrair tudo**.
-4. Guarde a pasta extraída em um lugar fixo, por exemplo `Documentos\Transcriber`. Abra essa pasta; nela devem aparecer `instalar.bat`, `README.md` e as pastas `browser`, `scripts` e `server`.
+3. Pressione **Windows+E** para abrir o Explorador de Arquivos e clique em **Downloads**, à esquerda. Procure `transcriber-main.zip` (pode aparecer como `transcriber-main`). Clique com o botão direito nele, escolha **Extrair tudo** e depois **Extrair**.
+4. Abra a pasta extraída. Se houver outra pasta `transcriber-main` dentro dela, abra-a também. A pasta correta contém `instalar.bat`, `README.md` e as pastas `browser`, `scripts` e `server`.
+5. Guarde essa pasta em um lugar fixo: selecione-a, pressione **Ctrl+X**, abra a pasta de destino no Explorador e pressione **Ctrl+V**. Você pode renomeá-la para `Transcriber` com **F2**. Anote onde ficou, pois precisará voltar a ela.
+
+Para ver os nomes completos: no Windows 11, abra **Exibir → Mostrar → Extensões de nomes de arquivos**; no Windows 10, abra a aba **Exibir** e marque **Extensões de nomes de arquivos**. Para ler este guia fora do GitHub, clique com o botão direito em `README.md` e escolha **Abrir com → Bloco de Notas**.
 
 **Não execute de dentro do ZIP.** Não apague nem mova essa pasta depois de instalar: o início automático depende dela. Evite pastas sincronizadas com OneDrive para não sincronizar modelos e dependências grandes.
 
@@ -39,13 +46,13 @@ Se a instalação falhar, leia a última mensagem de erro. Confira a internet e 
 
 Esta parte precisa ser feita por você: o programa não instala extensões nem concede permissões no navegador automaticamente.
 
-1. No Chrome ou Edge, abra [o site oficial do Tampermonkey](https://www.tampermonkey.net/) e escolha a extensão para seu navegador. Instale-a pela loja oficial. O Tampermonkey permite executar os dois scripts que adicionam o transcritor ao WhatsApp.
-2. No menu de extensões do navegador, abra **Gerenciar extensões**, encontre **Tampermonkey** e clique em **Detalhes**. Ative **Permitir scripts de usuário**, se essa opção aparecer. Se não aparecer, consulte [a orientação oficial sobre o modo de desenvolvedor](https://www.tampermonkey.net/faq.php#Q209).
+1. No navegador que usará para o WhatsApp, abra a loja correspondente: [Tampermonkey para Chrome](https://chromewebstore.google.com/detail/tampermonkey/dhdgffkkebhmkfjojejmpbldmpobfkfo) ou [Tampermonkey para Edge](https://microsoftedge.microsoft.com/addons/detail/iikmkjmpaadaobahmlepeloendndfphd). Clique em **Usar no Chrome** ou **Obter** e confirme **Adicionar extensão**. Não precisa instalar nos dois navegadores. O Tampermonkey permite executar os dois scripts que adicionam o transcritor ao WhatsApp.
+2. Clique na barra de endereços, digite `chrome://extensions` (Chrome) ou `edge://extensions` (Edge) e pressione **Enter**. Encontre **Tampermonkey**, clique em **Detalhes** e ative **Permitir scripts de usuário**, se essa opção aparecer. Se ela não aparecer, volte à lista de extensões e ative **Modo do desenvolvedor**, conforme a [orientação oficial do Tampermonkey](https://www.tampermonkey.net/faq.php#Q209).
 3. Com o Tampermonkey instalado, abra [Instalar ponte do WhatsApp](https://raw.githubusercontent.com/fschwaderer/transcriber/main/browser/whatsapp-transcriber-wa-bridge.user.js). Na tela do Tampermonkey, clique em **Instalar**.
 4. Abra [Instalar painel do transcritor](https://raw.githubusercontent.com/fschwaderer/transcriber/main/browser/whatsapp-transcriber.user.js) e clique em **Instalar** novamente.
-5. Se o navegador apenas mostrar o código: abra o menu do Tampermonkey, escolha **Criar novo script**, apague o conteúdo inicial e cole o conteúdo completo do arquivo correspondente da pasta `browser`. Salve com **Ctrl+S**. Repita para o outro arquivo.
+5. Se o navegador apenas mostrar o código: nessa página, pressione **Ctrl+A** e **Ctrl+C**. Clique no ícone de peça de quebra-cabeça ao lado da barra de endereços, abra **Tampermonkey → Criar novo script**, clique dentro do editor, pressione **Ctrl+A** e **Ctrl+V** e salve com **Ctrl+S**. Repita para o outro arquivo. Para instalar uma versão que você editou no computador, abra o arquivo correspondente da pasta `browser` no **Bloco de Notas** e copie dali o conteúdo completo. Os links acima instalam a versão publicada no GitHub, que pode ser diferente da sua cópia local.
 6. No painel do Tampermonkey, confira se **WhatsApp Audio Transcriber - WA Bridge** e **WhatsApp Audio Transcriber** estão habilitados. São necessários **os dois**.
-7. Abra [WhatsApp Web](https://web.whatsapp.com/). Se necessário, use o celular para ler o QR Code em **Aparelhos conectados**. Recarregue a página com **Ctrl+R** se já estava aberta.
+7. Abra [WhatsApp Web](https://web.whatsapp.com/). Se aparecer um QR Code, no celular Android abra **WhatsApp → ⋮ → Aparelhos conectados → Conectar um aparelho**; no iPhone, **WhatsApp → Configurações → Aparelhos conectados → Conectar um aparelho**. Aponte a câmera do celular para o código na tela do computador. Recarregue a página com **Ctrl+R** se já estava aberta.
 8. Se o Tampermonkey pedir autorização para acessar **127.0.0.1**, permita. Esse endereço representa o seu próprio computador.
 
 O painel **Transcritor** deve aparecer no WhatsApp e informar que o backend está conectado. “Backend” é apenas o programa local que faz a transcrição.
@@ -54,7 +61,7 @@ O painel **Transcritor** deve aparecer no WhatsApp e informar que o backend est�
 
 1. Abra uma conversa que tenha um áudio recebido.
 2. No painel **Transcritor**, clique em **Buscar áudios da conversa**.
-3. Marque um áudio e clique em **Transcrever selecionados**.
+3. Marque um áudio e clique em **Transcrever / retranscrever** (o número ao lado indica quantos áudios estão selecionados).
 4. Aguarde o texto aparecer. **Na primeira vez, o programa baixa o modelo de reconhecimento de voz**, o que pode demorar vários minutos. Nas seguintes, ele reutiliza esse download.
 
 Novos áudios recebidos também entram na fila automaticamente enquanto o WhatsApp Web e os scripts estiverem ativos. Apenas o servidor inicia com o Windows: **você ainda precisa abrir o navegador e entrar no WhatsApp Web**. O programa não abre o navegador nem entra na conta sozinho.
@@ -73,11 +80,11 @@ As preferências ficam em `server/.settings.json`, neste computador, e têm prio
 
 O mesmo painel reúne o status do backend, ponte, motor, modelo atual, dispositivo, solicitações pendentes e tempo ativo; versões do painel, ponte, WA-JS, backend, Node.js, Python e Whisper; e os controles de logs e limpeza. **Atualizar status** consulta novamente essas informações. Use **Fechar**, **Esc** ou clique fora para voltar ao WhatsApp.
 
-Esta opção exige o painel **0.6.2** e o backend **0.2.0**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web. A ponte **0.4.2** continua compatível.
+As versões desta cópia são painel **0.7.1**, backend **0.2.0** e ponte **0.4.2**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
 
 ## Exportar uma conversa com textos e áudios
 
-Mantenha os dois scripts do Tampermonkey atualizados: **WhatsApp Audio Transcriber 0.6.2** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
+Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.7.1** e **WA Bridge 0.4.2**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.2)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
 
 Se aparecer **ponte sem resposta**, o painel não conseguiu se comunicar com o script do WhatsApp; isso não depende do Python. As versões acima usam eventos do documento para atravessar os contextos isolados do Tampermonkey. A busca mostra se a ponte recebeu o pedido e se já está consultando o histórico. Se não houver confirmação, ela encerra em cinco segundos e libera os botões para tentar novamente.
 
@@ -85,23 +92,24 @@ Depois de atualizar o programa, **atualize os dois scripts no Tampermonkey** pel
 
 1. Abra a conversa que deseja exportar, individual ou em grupo.
 2. No cabeçalho, clique no ícone **Exportar conversa**, logo após **↺**. Todas as opções de busca e download ficam em um novo painel no centro da página. Fechar esse painel não apaga o histórico carregado nem interrompe a busca; use **Parar busca** para interrompê-la.
-3. Clique em **Carregar mensagens** para buscar as últimas 100 mensagens. **Carregar mais antigas** busca o próximo lote. Você também pode clicar diretamente em **Exportar TXT** ou **Exportar com negrito (HTML)**: se ainda não carregou mensagens, o primeiro lote é carregado automaticamente. Conversas sem áudios também podem ser exportadas.
+3. Clique em **Carregar mensagens** para buscar as últimas 100 mensagens. O botão passa a se chamar **Carregar mais antigas** e busca o próximo lote. Você também pode clicar diretamente em **Baixar PDF**, **Baixar TXT** ou **Baixar HTML**: se ainda não carregou mensagens, o primeiro lote é carregado automaticamente. Conversas sem áudios também podem ser exportadas.
 4. Para buscar o máximo retroativo, clique em **Carregar máximo retroativo**. A busca continua em lotes até o WhatsApp não fornecer novas mensagens. O painel mostra a quantidade carregada. Isso pode demorar em conversas grandes.
 5. Você pode clicar em **Parar busca**; o lote em andamento termina e o conteúdo já carregado fica disponível para exportar ou continuar depois. Se houver erro ou demora excessiva, as mensagens dos lotes anteriores também são preservadas.
-6. Clique em **Exportar TXT** para baixar o arquivo. Para nomes em negrito visual, use **Exportar com negrito (HTML)**; esse arquivo abre no navegador e pode ser impresso. Os botões ficam disponíveis assim que o primeiro lote chega, mesmo enquanto a busca retroativa continua; o arquivo contém as mensagens carregadas até o clique.
+6. Para incluir os áudios, clique em **Transcrever pendentes** e aguarde a fila terminar. **Retranscrever todos** refaz as transcrições dos áudios carregados.
+7. Clique em **Baixar PDF**, **Baixar TXT** ou **Baixar HTML**. O PDF é gerado e baixado diretamente; você pode desmarcar **Incluir foto do contato no PDF, se disponível**. HTML abre no navegador e mantém a formatação; TXT abre no Bloco de Notas. Os arquivos normalmente ficam em **Downloads** (Windows+E → Downloads), ou na pasta que escolher ao salvar. O arquivo contém as mensagens carregadas e as transcrições concluídas até o clique.
 
 O arquivo inclui **mensagens enviadas e recebidas**, em ordem cronológica, com data, hora, remetente e texto. Suas próprias mensagens aparecem como **Você**; nos grupos, aparece o nome do participante, ou o identificador se o nome não estiver disponível. Os horários usam o fuso do computador que faz a exportação.
 
-Um arquivo TXT não tem formatação visual: os nomes são marcados com dois asteriscos, assim:
+Um arquivo TXT não tem formatação visual: os nomes aparecem como texto simples. Para nomes em negrito, escolha PDF ou HTML. Exemplo de conteúdo:
 
 ```text
-[28/10/2026, 14:30:00] **Ana**
+[28/10/2026, 14:30:00] Ana
 Olá! Podemos conversar amanhã?
 
-[28/10/2026, 14:31:00] **Você**
+[28/10/2026, 14:31:00] Você
 Sim, às nove.
 
-[28/10/2026, 14:32:00] **Ana**
+[28/10/2026, 14:32:00] Ana
 [Áudio · 0:12] Combinado, até amanhã!
 ```
 
@@ -153,15 +161,24 @@ Para encontrar os arquivos de registro, pressione **Windows+R**, cole `%LOCALAPP
 
 ## Atualizar ou remover
 
-**Atualizar:** execute `stop-transcriber.bat`, baixe o ZIP novo, extraia-o e copie os arquivos para a mesma pasta da instalação. Preserve `server/.env`. Execute `instalar.bat` novamente e atualize os dois scripts no Tampermonkey pelos links acima; confirme a instalação/atualização e recarregue o WhatsApp Web.
+**Atualizar (instalação feita pelo ZIP):**
+
+1. Na pasta atual do programa, dê dois cliques em **stop-transcriber.bat**.
+2. [Baixe o ZIP novo](https://github.com/fschwaderer/transcriber/archive/refs/heads/main.zip) e extraia como na etapa 1.
+3. Abra a pasta nova que contém `instalar.bat`, pressione **Ctrl+A** e **Ctrl+C**. Abra a pasta da instalação atual, pressione **Ctrl+V** e escolha **Substituir os arquivos no destino**. Copie para dentro da pasta atual; não crie outra pasta `transcriber-main` dentro dela. Preserve `server/.env` e `server/.settings.json`, se existirem: são suas configurações.
+4. Dê dois cliques em **instalar.bat** na pasta atual e aguarde a confirmação de conclusão.
+5. Abra os dois links de scripts da etapa 3 no navegador em que instalou o Tampermonkey e confirme **Atualizar** ou **Reinstalar**. Se estiver usando scripts editados localmente, abra cada script existente no painel do Tampermonkey, substitua todo o conteúdo pelo arquivo local e salve com **Ctrl+S**. Evite criar cópias duplicadas.
+6. Recarregue o WhatsApp Web com **Ctrl+R**. Confira em **⚙ → Status do sistema** se as versões correspondem aos arquivos que instalou.
+
+Baixar arquivos novos para o computador não atualiza sozinho os scripts já salvos no Tampermonkey. Executar apenas `instalar.bat` novamente também não baixa as alterações do projeto no GitHub.
 
 **Remover:** execute `remover-inicializacao-automatica.bat`, depois `stop-transcriber.bat`, remova os dois scripts no Tampermonkey e apague a pasta do projeto. O Python dedicado pode ser removido em **Configurações → Aplicativos → Aplicativos instalados**: confira o local `%LOCALAPPDATA%\Programs\WhatsAppTranscriber\Python313` antes de remover para não desinstalar outro Python. Os registros ficam em `%LOCALAPPDATA%\WhatsAppTranscriber` e podem ser apagados separadamente.
 
 ## Privacidade e limitações
 
-O áudio é obtido do WhatsApp e enviado ao servidor local em `127.0.0.1`. A transcrição é executada no computador com faster-whisper, sem API externa de transcrição. Instalar dependências, carregar WA-JS e baixar o modelo exigem internet. A integração usa uma biblioteca externa WA-JS e pode precisar de ajustes quando o WhatsApp Web mudar. Não é um produto oficial do WhatsApp.
+O áudio é obtido do WhatsApp e enviado ao servidor local em `127.0.0.1`. A transcrição é executada no computador com faster-whisper, sem API externa de transcrição. Instalar dependências, carregar WA-JS e as bibliotecas de PDF e baixar o modelo exigem internet. A integração usa uma biblioteca externa WA-JS e pode precisar de ajustes quando o WhatsApp Web mudar. Não é um produto oficial do WhatsApp.
 
-Os resultados, o histórico carregado, a fila e os diagnósticos do painel ficam em memória e são perdidos ao recarregar a página. Os áudios são processados em memória, limitados a 25 MB por pedido. Não há banco de dados. A exportação TXT/HTML ocorre somente ao clicar no botão correspondente e contém dados da conversa; cuide do arquivo baixado. Revise as transcrições: a qualidade depende do áudio e do modelo.
+Os resultados, o histórico carregado, a fila e os diagnósticos do painel ficam em memória e são perdidos ao recarregar a página. Os áudios são processados em memória, limitados a 25 MB por pedido. Não há banco de dados. A exportação PDF/TXT/HTML ocorre somente ao clicar no botão correspondente e contém dados da conversa; cuide do arquivo baixado. Revise as transcrições: a qualidade depende do áudio e do modelo.
 
 ## Informações para quem desenvolve
 

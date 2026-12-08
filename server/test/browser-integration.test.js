@@ -18,6 +18,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
   let sequence = 0, calls = 0, downloads = 0, uploads = 0;
   let configuration = { model: 'small', language: 'pt' };
   const saves = [];
+  const copies = [];
   const status = () => ({ version: '0.2.0', settings: configuration, worker: { status: workerStatus, model: configuration.model, device: 'cpu', computeType: 'int8' }, pendingRequests: 0, uptimeSeconds: 60 });
   const setTimer = (callback, ms) => {
     const id = ++sequence;
@@ -68,6 +69,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     console: page.console, crypto: page.crypto, Blob: page.Blob, URL: page.URL,
     FormData: page.FormData, setTimeout: setTimer, clearTimeout: clearTimer,
     setInterval() {}, clearInterval() {}, atob: page.atob.bind(page),
+    GM_setClipboard(text, type) { copies.push({ text, type }); },
     GM_xmlhttpRequest(options) {
       if (backendOffline) { options.onerror(); return; }
       if (options.url.endsWith('/settings')) {
@@ -110,6 +112,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     downloads: () => downloads,
     uploads: () => uploads,
     saves,
+    copies,
     progress,
     async flush() { await new Promise(resolve => setImmediate(resolve)); },
     fire(ms) {
@@ -249,6 +252,11 @@ test('painel central mantem foco e fecha pelo fundo sem apagar conteudo', async 
   const page = app.find('#wat-export').ownerDocument.defaultView;
   const close = app.find('#wat-export-close');
   close.dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
+  assert.equal(page.document.activeElement.id, 'wat-export-photo', 'Durante a busca, ignora os botoes de download desabilitados');
+  app.find('#wat-export-photo').dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
+  assert.equal(page.document.activeElement, close);
+  await app.flush();
+  close.dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', shiftKey: true, bubbles: true, cancelable: true }));
   assert.equal(page.document.activeElement.id, 'wat-export-html');
   app.find('#wat-export-html').dispatchEvent(new page.KeyboardEvent('keydown', { key: 'Tab', bubbles: true, cancelable: true }));
   assert.equal(page.document.activeElement, close);
@@ -288,6 +296,15 @@ test('audio selecionado atravessa contextos e e transcrito uma unica vez', async
   assert.equal(app.downloads(), 1);
   assert.equal(app.uploads(), 1);
   assert.match(app.find('#wat-list').textContent, /Transcricao confirmada/);
+  const copy = app.find('.wat-copy');
+  assert.equal(copy.hidden, false);
+  copy.click();
+  await app.flush();
+  assert.deepEqual(app.copies, [{ type: 'text', text:
+    `Remetente: Cliente\nData e hora: ${new Date(100000).toLocaleString('pt-BR', { hour12: false })}\nDuração: 0:12\n\nTranscrição:\nTranscricao confirmada` }]);
+  assert.equal(copy.textContent, 'Copiado!');
+  app.fire(2500);
+  assert.equal(copy.textContent, 'Copiar');
 });
 
 test('ponte ausente encerra buscas e libera botoes em cinco segundos', async t => {

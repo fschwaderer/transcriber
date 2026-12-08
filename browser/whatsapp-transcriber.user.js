@@ -1,11 +1,14 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.6.2
+// @version      0.7.1
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
 // @grant        GM_xmlhttpRequest
+// @grant        GM_setClipboard
+// @require      https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/pdfmake.min.js
+// @require      https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/vfs_fonts.js
 // @sandbox      DOM
 // ==/UserScript==
 
@@ -15,7 +18,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.6.2";
+  const UI_VERSION = "0.7.1";
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -27,6 +30,10 @@
   let historyRequest = null;
   const conversationMessages = new Map();
   let conversationPage = null;
+  let conversationPhoto = "";
+  let activeChatKey = "";
+  let chatEpoch = 0;
+  let exportBusy = false;
   let conversationLoading = false;
   let conversationStop = false;
   let conversationRequest = null;
@@ -349,6 +356,20 @@
         filter: brightness(.96);
       }
 
+      .wat-copy {
+        display: block;
+        margin-top: 8px;
+        padding: 4px 8px;
+        border: 1px solid #777;
+        border-radius: 5px;
+        background: transparent;
+        color: inherit;
+        cursor: pointer;
+        font-size: 10px;
+      }
+
+      .wat-copy[hidden] { display: none; }
+
       #wat-diagnostics {
         display: none;
         flex: 0 0 auto;
@@ -537,6 +558,19 @@
       #wat-export-status, #wat-export-hint { font-size: 12px; white-space: pre-wrap; overflow-wrap: anywhere; margin: 12px 0; }
       #wat-export-hint { color: #666; font-size: 11px; }
 
+      #wat-export { width: min(760px, calc(100vw - 40px)); color: #24352f; background: #f7faf9; padding: 24px; }
+      #wat-export-top { border-bottom: 1px solid #dce7e2; padding-bottom: 15px; }
+      #wat-export-top h2 { font-size: 21px; color: #124b3c; }
+      #wat-export .wat-export-actions { gap: 8px; }
+      #wat-export .wat-export-actions button { border-color: #c9d9d2; border-radius: 9px; font-weight: 600; }
+      #wat-export #wat-export-pdf { background: #124b3c; color: white; border-color: #124b3c; }
+      #wat-export #wat-export-txt { background: white; color: #124b3c; border-color: #124b3c; }
+      .wat-export-section { background: white; border: 1px solid #dce7e2; border-radius: 12px; padding: 14px; margin: 12px 0; }
+      #wat-export .wat-export-section h3 { margin: 0 0 10px; font-size: 14px; }
+      #wat-export-summary { display: grid; grid-template-columns: repeat(3, 1fr); gap: 8px; margin: 12px 0; }
+      #wat-export-summary span { background: #e8f2ee; padding: 10px; border-radius: 8px; text-align: center; }
+      #wat-export-summary strong { display: block; font-size: 21px; color: #124b3c; }
+      #wat-history-select-all { font-weight: bold; }
       .wat-choice {
         display: flex;
         align-items: flex-start;
@@ -640,27 +674,32 @@
         </div>
         <div id="wat-history-body" hidden>
         <div id="wat-history-status" role="status" aria-live="polite"></div>
+        <label class="wat-choice"><input id="wat-history-select-all" type="checkbox" disabled><span>Selecionar todos os áudios carregados</span></label>
         <div id="wat-history-list"></div>
         <button id="wat-history-more" type="button" hidden>Buscar mais antigos</button>
         <button id="wat-history-submit" type="button" disabled>Transcrever selecionados (0)</button>
         </div>
         <section id="wat-export" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-export-heading">
           <div id="wat-export-top"><h2 id="wat-export-heading">Exportar conversa</h2><button id="wat-export-close" type="button" aria-label="Fechar exportação">Fechar</button></div>
-          <p>Inclui mensagens enviadas e recebidas, com remetentes, datas e transcrições já concluídas.</p>
-          <h3>Carregar histórico</h3>
+          <p>Exporte mensagens e transcrições em ordem cronológica, com identificação dos remetentes.</p>
+          <div id="wat-export-summary"><span><strong id="wat-count-msg">0</strong>Mensagens</span><span><strong id="wat-count-audio">0</strong>Áudios</span><span><strong id="wat-count-done">0</strong>Transcritos</span></div>
+          <div class="wat-export-section"><h3>1. Histórico da conversa</h3>
           <div class="wat-export-actions">
           <button id="wat-export-load" type="button">Carregar mensagens</button>
           <button id="wat-export-max" type="button">Carregar máximo retroativo</button>
           <button id="wat-export-stop" type="button" disabled>Parar busca</button>
           <button id="wat-export-reset" type="button">Nova conversa</button>
-          </div>
-          <div id="wat-export-status" role="status" aria-live="polite">Abra uma conversa. Você pode exportar mesmo sem áudios.</div>
-          <h3>Baixar arquivo</h3>
-          <div class="wat-export-actions">
-          <button id="wat-export-txt" type="button">Exportar TXT</button>
-          <button id="wat-export-html" type="button">Exportar com negrito (HTML)</button>
-          </div>
-          <p id="wat-export-hint">Exportar carrega as últimas 100 mensagens se nenhuma foi carregada. Para um histórico longo, use Carregar máximo retroativo; você pode exportar o trecho já carregado durante a busca. Não é necessário ter áudios. TXT usa **Nome**. HTML exibe nomes em negrito. Inclui textos enviados e recebidos e transcrições já concluídas nesta aba. A busca depende do histórico disponível no WhatsApp.</p>
+          </div><div id="wat-export-status" role="status" aria-live="polite">Abra uma conversa para começar.</div></div>
+          <div class="wat-export-section"><h3>2. Transcrições dos áudios</h3>
+          <div class="wat-export-actions"><button id="wat-export-transcribe" type="button" disabled>Transcrever pendentes</button><button id="wat-export-retranscribe" type="button" disabled>Retranscrever todos</button></div>
+          <p id="wat-export-audio-status" role="status">Carregue o histórico para localizar áudios.</p></div>
+          <div class="wat-export-section"><h3>3. Exportar arquivo</h3>
+          <label><input id="wat-export-photo" type="checkbox" checked> Incluir foto do contato no PDF, se disponível</label>
+          <div class="wat-export-actions" style="margin-top:12px">
+          <button id="wat-export-pdf" type="button">Baixar PDF</button>
+          <button id="wat-export-txt" type="button">Baixar TXT</button>
+          <button id="wat-export-html" type="button">Baixar HTML</button></div>
+          <p id="wat-export-hint">O PDF é baixado diretamente, sem abrir a impressão. Se não houver histórico carregado, serão buscadas as últimas mensagens. Áudios sem transcrição serão identificados. O histórico disponível pode ser parcial.</p></div>
         </section>
       </div>
       <div id="wat-list"></div>
@@ -670,12 +709,23 @@
     // Qualquer clique/toque no Transcriber traz o painel para frente.
     panel.addEventListener("pointerdown", bringTranscriberToFront, true);
     const statusIndicator = panel.querySelector("#wat-system-status");
-    const loadStatusDetails = () => { if (!settingsAvailable) void loadSettings(); };
+    const loadStatusDetails = () => {
+      if (!settingsAvailable) void loadSettings();
+    };
     statusIndicator.addEventListener("mouseenter", loadStatusDetails);
     statusIndicator.addEventListener("focus", loadStatusDetails);
-    panel.querySelector("#wat-settings-form").addEventListener("change", () => { settingsDirty = true; });
-    panel.querySelector("#wat-settings-form").addEventListener("submit", event => { event.preventDefault(); void saveUserSettings(); });
-    panel.querySelector("#wat-settings-refresh").addEventListener("click", () => { void loadSettings(); void refreshDiagnostics(); sendBridgeRequest({ source: "wat-ui", action: "status", requestId: crypto.randomUUID() }); });
+    panel.querySelector("#wat-settings-form").addEventListener("change", () => {
+      settingsDirty = true;
+    });
+    panel.querySelector("#wat-settings-form").addEventListener("submit", (event) => {
+      event.preventDefault();
+      void saveUserSettings();
+    });
+    panel.querySelector("#wat-settings-refresh").addEventListener("click", () => {
+      void loadSettings();
+      void refreshDiagnostics();
+      sendBridgeRequest({ source: "wat-ui", action: "status", requestId: crypto.randomUUID() });
+    });
 
     panel.querySelector("#wat-export-load").addEventListener("click", () => void loadConversation(false));
     panel.querySelector("#wat-export-max").addEventListener("click", () => void loadConversation(true));
@@ -688,11 +738,19 @@
       conversationMessages.clear();
       conversationCursors.clear();
       conversationPage = null;
+      conversationPhoto = "";
       updateConversationControls();
       document.querySelector("#wat-export-status").textContent = "Abra uma conversa. Você pode exportar mesmo sem áudios.";
     });
-    panel.querySelector("#wat-export-txt").addEventListener("click", () => void exportConversation(false));
-    panel.querySelector("#wat-export-html").addEventListener("click", () => void exportConversation(true));
+    panel.querySelector("#wat-export-txt").addEventListener("click", () => void exportConversation("txt"));
+    panel.querySelector("#wat-export-html").addEventListener("click", () => void exportConversation("html"));
+    panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
+    panel.querySelector("#wat-export-transcribe").addEventListener("click", () => queueExportAudios(false));
+    panel.querySelector("#wat-export-retranscribe").addEventListener("click", () => queueExportAudios(true));
+    panel.querySelector("#wat-history-select-all").addEventListener("change", (event) => {
+      for (const { checkbox } of historyAudios.values()) if (!checkbox.disabled) checkbox.checked = event.target.checked;
+      updateHistorySelection();
+    });
     const historyBody = panel.querySelector("#wat-history-body");
     const historyToggle = panel.querySelector("#wat-history-toggle");
     const smaller = panel.querySelector("#wat-history-smaller");
@@ -758,7 +816,10 @@
       log("UI", "Não foi possível configurar o arraste do painel.", error.message);
     }
     setupCenteredDialog(panel, "wat-settings", "wat-settings-toggle", "wat-settings-close", () => void loadSettings());
-    setupCenteredDialog(panel, "wat-export", "wat-export-toggle", "wat-export-close");
+    setupCenteredDialog(panel, "wat-export", "wat-export-toggle", "wat-export-close", () => {
+      syncActiveChat();
+      if (!conversationMessages.size && !conversationLoading) void loadConversation(false);
+    });
     return panel.querySelector("#wat-list");
   }
 
@@ -773,30 +834,48 @@
     layer.append(dialog);
     document.body.append(layer);
     const close = (restoreFocus = true) => {
-      layer.hidden = true; dialog.hidden = true;
+      layer.hidden = true;
+      dialog.hidden = true;
       opener.setAttribute("aria-expanded", "false");
       if (closeActiveModal === close) closeActiveModal = null;
       if (restoreFocus) opener.focus();
     };
     opener.addEventListener("click", () => {
-      if (!layer.hidden) { close(); return; }
+      if (!layer.hidden) {
+        close();
+        return;
+      }
       if (closeActiveModal) closeActiveModal(false);
       closeActiveModal = close;
-      layer.hidden = false; dialog.hidden = false;
+      layer.hidden = false;
+      dialog.hidden = false;
       opener.setAttribute("aria-expanded", "true");
-      onOpen(); closeButton.focus();
+      onOpen();
+      closeButton.focus();
     });
     closeButton.addEventListener("click", () => close());
     layer.addEventListener("pointerdown", bringTranscriberToFront, true);
-    layer.addEventListener("click", event => { if (event.target === layer) close(); });
-    layer.addEventListener("keydown", event => {
-      if (event.key === "Escape") { event.preventDefault(); event.stopPropagation(); close(); return; }
+    layer.addEventListener("click", (event) => {
+      if (event.target === layer) close();
+    });
+    layer.addEventListener("keydown", (event) => {
+      if (event.key === "Escape") {
+        event.preventDefault();
+        event.stopPropagation();
+        close();
+        return;
+      }
       if (event.key !== "Tab") return;
-      const controls = [...dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex="0"]')]
-        .filter(element => !element.closest("[hidden]"));
-      const first = controls[0], last = controls[controls.length - 1];
-      if (event.shiftKey && document.activeElement === first) { event.preventDefault(); last?.focus(); }
-      else if (!event.shiftKey && document.activeElement === last) { event.preventDefault(); first?.focus(); }
+      const controls = [...dialog.querySelectorAll('button:not(:disabled), select:not(:disabled), input:not(:disabled), [tabindex="0"]')].filter((element) => !element.closest("[hidden]"));
+      const first = controls[0],
+        last = controls[controls.length - 1];
+      if (event.shiftKey && document.activeElement === first) {
+        event.preventDefault();
+        last?.focus();
+      } else if (!event.shiftKey && document.activeElement === last) {
+        event.preventDefault();
+        first?.focus();
+      }
     });
   }
 
@@ -856,15 +935,14 @@
     window.addEventListener("blur", () => stopDragging());
     window.addEventListener("resize", keepInView);
     if (typeof ResizeObserver === "function") new ResizeObserver(keepInView).observe(panel);
-
   }
 
   const list = createPanel();
+  setInterval(syncActiveChat, 350);
   log("", "Interface iniciada; aguardando a ponte WA-JS");
   const bridgeStatusTimeout = setTimeout(() => {
     bridgeReady = false;
-    document.querySelector("#wat-wa-status").textContent =
-      "WhatsApp: ponte sem resposta. Atualize e habilite o WA Bridge no Tampermonkey e recarregue a página.";
+    document.querySelector("#wat-wa-status").textContent = "WhatsApp: ponte sem resposta. Atualize e habilite o WA Bridge no Tampermonkey e recarregue a página.";
     updateSystemIndicator();
   }, 5000);
 
@@ -872,13 +950,19 @@
     let count = 0;
     for (const { message, checkbox } of historyAudios.values()) {
       const item = queueItems.get(message.fullId);
-      checkbox.disabled = !!item && !item.canRetry;
+      checkbox.disabled = !!item?.busy;
       if (checkbox.disabled) checkbox.checked = false;
       if (checkbox.checked) count++;
     }
     const button = document.querySelector("#wat-history-submit");
     button.disabled = count === 0;
-    button.textContent = `Transcrever selecionados (${count})`;
+    button.textContent = `Transcrever / retranscrever (${count})`;
+    const master = document.querySelector("#wat-history-select-all");
+    const eligible = [...historyAudios.values()].filter((x) => !x.checkbox.disabled).length;
+    master.disabled = !eligible;
+    master.checked = eligible > 0 && count === eligible;
+    master.indeterminate = count > 0 && count < eligible;
+    updateExportAudioControls();
   }
 
   function enqueueAudio(message, manual = false) {
@@ -886,7 +970,7 @@
     if (!fullId) return false;
     let item = queueItems.get(fullId);
     if (processedMessages.has(fullId)) {
-      if (!manual || !item?.canRetry) return false;
+      if (!manual || !item || item.busy) return false;
       if (!item.element.isConnected) list.append(item.element);
       setItemState(item, "🎤 Áudio recebido · Na fila");
     } else {
@@ -894,12 +978,14 @@
       item = createQueueItem(message, fullId);
       queueItems.set(fullId, item);
     }
+    item.busy = true;
     transcriptionQueue.push(item);
     updateHistorySelection();
     return true;
   }
 
   function searchHistory(older) {
+    if (syncActiveChat() && older) return;
     if (historyRequest || (older && !historyPage?.hasMore)) return;
     if (!older) {
       historyPage = null;
@@ -913,9 +999,7 @@
       () =>
         finishHistory({
           requestId,
-          error: historyRequest?.progress
-            ? `A busca demorou demais. Última etapa: ${historyRequest.progress}`
-            : "A ponte do WhatsApp não confirmou a busca. Atualize os dois scripts no Tampermonkey e recarregue a página.",
+          error: historyRequest?.progress ? `A busca demorou demais. Última etapa: ${historyRequest.progress}` : "A ponte do WhatsApp não confirmou a busca. Atualize os dois scripts no Tampermonkey e recarregue a página.",
         }),
       30000,
     );
@@ -928,18 +1012,17 @@
     document.querySelector("#wat-history-search").disabled = true;
     document.querySelector("#wat-history-more").disabled = true;
     document.querySelector("#wat-history-status").textContent = "Buscando áudios recebidos…";
-    sendBridgeRequest(
-      {
-        source: "wat-ui",
-        action: "history",
-        requestId,
-        chatId: older ? historyPage.chatId : undefined,
-        before: older ? historyPage.before : undefined,
-      },
-    );
+    sendBridgeRequest({
+      source: "wat-ui",
+      action: "history",
+      requestId,
+      chatId: older ? historyPage.chatId : undefined,
+      before: older ? historyPage.before : undefined,
+    });
   }
 
   function finishHistory(result) {
+    syncActiveChat();
     if (result.requestId !== historyRequest?.requestId) return;
     clearTimeout(historyRequest.timeout);
     clearTimeout(historyRequest.connectionTimeout);
@@ -973,7 +1056,7 @@
     status.textContent =
       `${result.chatName}: ${historyAudios.size} áudio(s) encontrado(s).\n` +
       (result.hasMore ? "Busca em lotes de 100 mensagens. Use Buscar mais antigos para continuar." : "Fim do histórico disponível.") +
-      "\nÁudios já na fila ou concluídos nesta sessão ficam desabilitados.";
+      "\nÁudios concluídos podem ser retranscritos. Apenas áudios em processamento ou na fila ficam bloqueados.";
     document.querySelector("#wat-history-more").hidden = !result.hasMore;
     updateHistorySelection();
   }
@@ -984,9 +1067,10 @@
     document.querySelector("#wat-export-max").disabled = conversationLoading || conversationPage?.hasMore === false;
     document.querySelector("#wat-export-stop").disabled = !conversationLoading || conversationStop;
     document.querySelector("#wat-export-reset").disabled = conversationLoading;
-    for (const id of ["#wat-export-txt", "#wat-export-html"]) {
+    for (const id of ["#wat-export-txt", "#wat-export-html", "#wat-export-pdf"]) {
       document.querySelector(id).disabled = conversationLoading && conversationMessages.size === 0;
     }
+    updateExportAudioControls();
   }
 
   function requestConversationPage() {
@@ -996,9 +1080,7 @@
         const progress = conversationRequest?.progress;
         clearTimeout(conversationRequest?.connectionTimeout);
         conversationRequest = null;
-        reject(new Error(progress
-          ? `A busca demorou demais. Última etapa: ${progress}`
-          : "A ponte do WhatsApp não confirmou a busca. Atualize os dois scripts no Tampermonkey e recarregue a página."));
+        reject(new Error(progress ? `A busca demorou demais. Última etapa: ${progress}` : "A ponte do WhatsApp não confirmou a busca. Atualize os dois scripts no Tampermonkey e recarregue a página."));
       }, 60000);
       const connectionTimeout = setTimeout(() => {
         if (conversationRequest?.requestId !== requestId || conversationRequest.progress) return;
@@ -1007,8 +1089,7 @@
         reject(new Error("A ponte não respondeu. Habilite o script WhatsApp Audio Transcriber - WA Bridge no Tampermonkey e recarregue a página."));
       }, 5000);
       conversationRequest = { requestId, timeout, connectionTimeout, resolve, reject };
-      sendBridgeRequest({ source: "wat-ui", action: "conversation-history", requestId,
-        chatId: conversationPage?.chatId, before: conversationPage?.before });
+      sendBridgeRequest({ source: "wat-ui", action: "conversation-history", requestId, chatId: conversationPage?.chatId, before: conversationPage?.before });
     });
   }
 
@@ -1024,6 +1105,8 @@
   }
 
   async function loadConversation(maximum) {
+    syncActiveChat();
+    const epoch = chatEpoch;
     if (conversationLoading || conversationPage?.hasMore === false) return;
     conversationLoading = true;
     conversationStop = false;
@@ -1033,6 +1116,9 @@
       do {
         status.textContent = `Carregando mensagens antigas… ${conversationMessages.size} mensagem(ns) disponível(is). Você pode parar a busca.`;
         const result = await requestConversationPage();
+        syncActiveChat();
+        if (epoch !== chatEpoch) return;
+        if (!conversationPage) conversationPhoto = captureContactPhoto(result.chatName)?.data || "";
         if (conversationPage && result.chatId !== conversationPage.chatId) throw new Error("A conversa mudou. Inicie uma nova busca.");
         const previousSize = conversationMessages.size;
         for (const message of result.messages) {
@@ -1045,71 +1131,350 @@
         updateConversationControls();
         status.textContent = `${result.chatName}: ${conversationMessages.size} mensagem(ns) carregada(s).`;
         if (!maximum || !result.hasMore || conversationStop) break;
-        await new Promise(resolve => setTimeout(resolve, 250));
-      } while (!conversationStop);
-      status.textContent += conversationStop ? "\nBusca interrompida. Você pode continuar ou exportar este trecho." :
-        conversationPage.hasMore ? "\nVocê pode carregar mais antigas ou exportar este trecho." :
-          "\nFim do histórico disponibilizado pelo WhatsApp. Isso pode ser apenas parte da conversa completa.";
+        await new Promise((resolve) => setTimeout(resolve, 250));
+      } while (!conversationStop && epoch === chatEpoch);
+      if (epoch !== chatEpoch) return;
+      status.textContent += conversationStop
+        ? "\nBusca interrompida. Você pode continuar ou exportar este trecho."
+        : conversationPage.hasMore
+          ? "\nVocê pode carregar mais antigas ou exportar este trecho."
+          : "\nFim do histórico disponibilizado pelo WhatsApp. Isso pode ser apenas parte da conversa completa.";
     } catch (error) {
-      status.textContent = `${error.message}\n${conversationMessages.size} mensagem(ns) preservada(s) para exportação.`;
+      if (epoch === chatEpoch) status.textContent = `${error.message}\n${conversationMessages.size} mensagem(ns) preservada(s) para exportação.`;
     } finally {
-      conversationLoading = false;
-      updateConversationControls();
+      if (epoch === chatEpoch) {
+        conversationLoading = false;
+        updateConversationControls();
+      }
     }
   }
 
+  function isAudio(message) {
+    return ["ptt", "audio"].includes(message.type);
+  }
+  function exportAudios() {
+    return [...conversationMessages.values()].filter(isAudio);
+  }
+  function updateExportAudioControls() {
+    const audios = exportAudios();
+    const done = audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
+    const busy = audios.filter((m) => queueItems.get(m.fullId)?.busy).length;
+    for (const [id, value] of [
+      ["msg", conversationMessages.size],
+      ["audio", audios.length],
+      ["done", done],
+    ]) {
+      const el = document.querySelector(`#wat-count-${id}`);
+      if (el) el.textContent = value;
+    }
+    const pending = audios.filter((m) => !queueItems.get(m.fullId)?.busy && typeof queueItems.get(m.fullId)?.transcription !== "string").length;
+    const a = document.querySelector("#wat-export-transcribe"),
+      b = document.querySelector("#wat-export-retranscribe");
+    if (!a || !b) return;
+    a.disabled = !pending;
+    b.disabled = audios.length === busy;
+    a.textContent = `Transcrever pendentes (${pending})`;
+    b.textContent = `Retranscrever todos (${audios.length - busy})`;
+    document.querySelector("#wat-export-audio-status").textContent = `${done} transcrito(s) · ${busy} na fila/processando · ${pending} pendente(s).`;
+  }
+  function queueExportAudios(all) {
+    if (syncActiveChat()) return;
+    for (const message of exportAudios()) {
+      if (all || typeof queueItems.get(message.fullId)?.transcription !== "string") enqueueAudio(message, true);
+    }
+    updateExportAudioControls();
+    void processQueue();
+  }
+  function chatHeader() {
+    return document.querySelector('#main header, #main [role="banner"]');
+  }
+  function headerName() {
+    const h = chatHeader();
+    if (!h) return "";
+    const el = h.querySelector('[data-testid="conversation-info-header-chat-title"], [data-testid="conversation-info-header"] span[title], span[title][dir="auto"], span[title]');
+    return (el?.getAttribute("title") || el?.textContent || h.querySelector('span[dir="auto"]')?.textContent || "").trim();
+  }
+  function syncActiveChat() {
+    const name = headerName();
+    const selected = document.querySelector('#pane-side [aria-selected="true"]');
+    const id = selected?.closest("[data-id]")?.getAttribute("data-id") || selected?.getAttribute("data-id") || "";
+    const key = name ? `${name}|${id}` : "";
+    if (!key) return false;
+    if (!activeChatKey) {
+      activeChatKey = key;
+      return false;
+    }
+    if (key === activeChatKey) return false;
+    activeChatKey = key;
+    chatEpoch++;
+    if (historyRequest) {
+      clearTimeout(historyRequest.timeout);
+      clearTimeout(historyRequest.connectionTimeout);
+      historyRequest = null;
+    }
+    if (conversationRequest) {
+      const pending = conversationRequest;
+      conversationRequest = null;
+      clearTimeout(pending.timeout);
+      clearTimeout(pending.connectionTimeout);
+      pending.reject(new Error("Conversa alterada"));
+    }
+    conversationStop = true;
+    conversationLoading = false;
+    historyPage = null;
+    historyAudios.clear();
+    conversationPage = null;
+    conversationMessages.clear();
+    conversationCursors.clear();
+    conversationPhoto = "";
+    document.querySelector("#wat-history-list").replaceChildren();
+    document.querySelector("#wat-history-more").hidden = true;
+    document.querySelector("#wat-history-more").disabled = false;
+    document.querySelector("#wat-history-search").disabled = false;
+    document.querySelector("#wat-history-status").textContent = `Conversa atual: ${name}. Busque os áudios deste contato.`;
+    document.querySelector("#wat-export-status").textContent = `Conversa atual: ${name}. Carregue o histórico.`;
+    updateHistorySelection();
+    updateConversationControls();
+    if (!document.querySelector("#wat-history-body").hidden) searchHistory(false);
+    if (!document.querySelector("#wat-export").hidden) void loadConversation(false);
+    return true;
+  }
+  function captureContactPhoto(expectedName) {
+    const h = chatHeader(),
+      name = headerName();
+    const normalize = (v) =>
+      String(v || "")
+        .normalize("NFKC")
+        .trim()
+        .replace(/\s+/g, " ")
+        .toLowerCase();
+    if (!h || !name || normalize(name) !== normalize(expectedName)) return null;
+    const images = [...h.querySelectorAll("img")].filter((i) => i.complete && i.naturalWidth > 0 && i.naturalHeight > 0 && i.getBoundingClientRect().width >= 24 && i.getBoundingClientRect().height >= 24);
+    const preferred = images.filter((i) => i.closest('[data-testid*="avatar"], [data-testid*="profile"], [data-icon*="avatar"]'));
+    const img = preferred.length === 1 ? preferred[0] : images.length === 1 ? images[0] : null;
+    if (!img) return null;
+    try {
+      const canvas = document.createElement("canvas");
+      canvas.width = canvas.height = 200;
+      const ctx = canvas.getContext("2d"),
+        side = Math.min(img.naturalWidth, img.naturalHeight);
+      ctx.beginPath();
+      ctx.arc(100, 100, 100, 0, Math.PI * 2);
+      ctx.clip();
+      ctx.drawImage(img, (img.naturalWidth - side) / 2, (img.naturalHeight - side) / 2, side, side, 0, 0, 200, 200);
+      return { data: canvas.toDataURL("image/png") };
+    } catch (error) {
+      log("PHOTO", error.message);
+      return null;
+    }
+  }
   function conversationText(message) {
-    if (["ptt", "audio"].includes(message.type)) {
-      const transcription = queueItems.get(message.fullId)?.transcription;
-      return `[Áudio · ${formatDuration(message.duration)}] ${transcription || "[Sem transcrição nesta sessão]"}`;
+    if (isAudio(message)) {
+      const item = queueItems.get(message.fullId);
+      const text = typeof item?.transcription === "string" ? item.transcription || "[Transcrição sem fala identificada]" : "[Sem transcrição disponível nesta sessão]";
+      return `[ÁUDIO · Duração: ${message.duration == null ? "indisponível" : formatDuration(message.duration)}]\nTranscrição: ${text}`;
     }
     if (message.type === "chat") return message.text || "[Texto indisponível]";
-    const types = { image: "Imagem", video: "Vídeo", document: "Documento", sticker: "Figurinha",
-      revoked: "Mensagem apagada", ciphertext: "Mensagem indisponível", location: "Localização", vcard: "Contato" };
+    const types = { image: "Imagem", video: "Vídeo", document: "Documento", sticker: "Figurinha", revoked: "Mensagem apagada", ciphertext: "Mensagem indisponível", location: "Localização", vcard: "Contato" };
     return `[${types[message.type] || "Mensagem sem texto"}]${message.text ? ` ${message.text}` : ""}`;
   }
-
   function conversationDate(timestamp) {
     return timestamp ? new Date(timestamp * 1000).toLocaleString("pt-BR", { hour12: false }) : "Data/hora indisponível";
   }
-
   function escapeExportHtml(value) {
-    return String(value).replace(/[&<>"']/g, char => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
+    return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   }
-
   function buildConversationExport(rich) {
-    const messages = [...conversationMessages.values()].sort((a, b) => a.timestamp - b.timestamp);
-    const title = `Conversa: ${conversationPage.chatName}`;
-    const note = `Exportado em ${new Date().toLocaleString("pt-BR")} · ${messages.length} mensagem(ns).\n` +
-      `Horários no fuso deste computador (${Intl.DateTimeFormat().resolvedOptions().timeZone}).\n` +
-      "Trecho carregado do WhatsApp Web; pode não incluir todo o histórico. Áudios incluem somente transcrições concluídas nesta aba.";
-    if (rich) {
-      const blocks = messages.map(message => `<article><div>[${escapeExportHtml(conversationDate(message.timestamp))}] <strong>${escapeExportHtml(message.contactName)}</strong></div><p>${escapeExportHtml(conversationText(message))}</p></article>`).join("\n");
-      return `<!doctype html><html lang="pt-BR"><meta charset="utf-8"><title>${escapeExportHtml(title)}</title><style>body{font:16px Arial,sans-serif;max-width:900px;margin:32px auto;padding:0 16px;color:#222}p{white-space:pre-wrap;overflow-wrap:anywhere}article{border-bottom:1px solid #ddd;padding:12px 0}</style><h1>${escapeExportHtml(title)}</h1><p>${escapeExportHtml(note)}</p>${blocks}</html>`;
-    }
-    return `${title}\n${note}\n\n` + messages.map(message => {
-      const name = String(message.contactName || "Remetente desconhecido").replace(/[\r\n]/g, " ");
-      return `[${conversationDate(message.timestamp)}] **${name}**\n${conversationText(message)}`;
-    }).join("\n\n") + "\n";
+    const messages = [...conversationMessages.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+    const name = conversationPage.chatName || "Conversa";
+    const title = `Conversa: ${name}`;
+    const audios = messages.filter(isAudio);
+    const done = audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
+    const note = `Exportado em ${new Date().toLocaleString("pt-BR")} · ${Intl.DateTimeFormat().resolvedOptions().timeZone}`;
+    const warning = "Histórico disponibilizado pelo WhatsApp Web; pode ser parcial. Transcrições automáticas podem conter erros e não substituem os áudios originais.";
+    const range = `${conversationDate(messages[0]?.timestamp)} — ${conversationDate(messages.at(-1)?.timestamp)}`;
+    if (!rich)
+      return (
+        `${title}\n${note}\nPeríodo: ${range}\n${messages.length} mensagens | ${audios.length} áudios | ${done} transcritos\n${warning}\n${"=".repeat(60)}\n\n` +
+        messages.map((m) => `[${conversationDate(m.timestamp)}] ${String(m.contactName || "Remetente desconhecido").replace(/[\r\n]/g, " ")}\n${conversationText(m)}`).join("\n\n" + "-".repeat(44) + "\n\n") +
+        "\n"
+      );
+    const e = escapeExportHtml;
+    const photo = document.querySelector("#wat-export-photo")?.checked && /^data:image\/png;base64,[A-Za-z0-9+/=]+$/.test(conversationPhoto) ? `<img class="avatar" src="${conversationPhoto}" alt="Foto do contato">` : `<div class="avatar fallback">${e(name.trim().slice(0, 2).toUpperCase())}</div>`;
+    let day = null;
+    const blocks = messages
+      .map((m) => {
+        const d = m.timestamp ? new Date(m.timestamp * 1000).toLocaleDateString("pt-BR") : "Data indisponível";
+        const divider = day !== d ? `<h2 class="day">${e(d)}</h2>` : "";
+        day = d;
+        const audio = isAudio(m),
+          direction = typeof m.fromMe === "boolean" ? (m.fromMe ? "Enviada" : "Recebida") : "";
+        const lines = conversationText(m);
+        return `${divider}<article class="message ${audio ? "audio" : ""}"><header><strong>${e(m.contactName || "Remetente desconhecido")}</strong><span>${e(direction)} ${e(conversationDate(m.timestamp))}</span></header>${audio ? `<div class="audio-label">${e(lines.split("\n")[0])}</div><div class="body transcription">${e(lines.slice(lines.indexOf("\n") + 1))}</div>` : `<div class="body">${e(lines)}</div>`}</article>`;
+      })
+      .join("\n");
+    return `<!doctype html><html lang="pt-BR"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width"><title>${e(title)}</title><style>
+    *{box-sizing:border-box}body{font:11pt/1.55 Arial,sans-serif;color:#20342d;margin:0;background:#eef4f1}main{max-width:850px;margin:24px auto;background:white;padding:32px}h1{font-size:25pt;line-height:1.15;margin:5px 0;color:#124b3c;overflow-wrap:anywhere}.hero{border-top:7px solid #124b3c;padding:20px 0 12px;display:flex;align-items:center;gap:18px}.avatar{width:76px;height:76px;border-radius:50%;object-fit:cover;flex:none}.fallback{display:grid;place-items:center;background:#e1eee8;color:#124b3c;font-size:24pt;font-weight:bold}.eyebrow{font-size:9pt;letter-spacing:1.7px;color:#48786a;font-weight:bold}.meta{font-size:9pt;color:#53665e}.stats{display:flex;gap:8px;margin:14px 0}.stat{flex:1;border:1px solid #cbded5;background:#f1f7f4;border-radius:8px;padding:10px;text-align:center;font-size:9pt}.stat b{display:block;font-size:19pt;color:#124b3c}.notice{font-size:9pt;color:#53665e;border-bottom:1px solid #cbded5;padding-bottom:14px}.day{font-size:10pt;color:#356657;background:#eaf3ee;padding:6px 10px;margin:18px 0 8px;border-radius:4px;break-after:avoid}.message{border:1px solid #dce6e1;border-left:3px solid #a9c6b7;border-radius:6px;margin:8px 0;padding:10px 12px;overflow-wrap:anywhere}.message header{display:flex;justify-content:space-between;gap:12px;align-items:baseline;flex-wrap:wrap;break-after:avoid}.message header span{font-size:8.5pt;color:#53665e}.body{white-space:pre-wrap;overflow-wrap:anywhere;margin-top:5px;orphans:3;widows:3}.audio{border-left-color:#18836b;background:#f7fbf9}.audio-label{font-size:9pt;font-weight:bold;color:#12634e;margin-top:7px;break-after:avoid}.transcription{padding-left:10px;border-left:2px solid #c2ddd1}.footer{border-top:1px solid #cbded5;margin-top:22px;padding-top:10px;font-size:9pt;color:#53665e}@page{size:A4;margin:15mm 14mm}@media print{body{background:white}main{margin:0;padding:0;max-width:none}*{-webkit-print-color-adjust:exact;print-color-adjust:exact}.hero,.stats,.notice{break-inside:avoid}.message{break-inside:auto}.message header{break-after:avoid}} </style></head><body><main><div class="hero">${photo}<div><div class="eyebrow">WHATSAPP · REGISTRO DE CONVERSA</div><h1>${e(name)}</h1><div class="meta">${e(note)}</div></div></div><div class="meta">Período: ${e(range)}</div><div class="stats"><div class="stat"><b>${messages.length}</b>Mensagens</div><div class="stat"><b>${audios.length}</b>Áudios</div><div class="stat"><b>${done}</b>Transcritos</div></div><div class="notice">${e(warning)}</div>${blocks}<div class="footer">Fim do trecho exportado · WhatsApp Audio Transcriber ${UI_VERSION}</div></main></body></html>`;
   }
-
-  async function exportConversation(rich) {
-    if (!conversationMessages.size) {
-      if (conversationLoading) return;
-      await loadConversation(false);
-    }
-    if (!conversationPage || !conversationMessages.size) return;
-    const content = buildConversationExport(rich);
-    const blob = new Blob(["\uFEFF", content.replace(/\r?\n/g, "\r\n")], { type: rich ? "text/html;charset=utf-8" : "text/plain;charset=utf-8" });
-    const url = URL.createObjectURL(blob);
-    const anchor = document.createElement("a");
-    const name = conversationPage.chatName.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 100).replace(/[. ]+$/g, "") || "conversa";
+  function downloadBlob(blob, filename) {
+    const url = URL.createObjectURL(blob),
+      anchor = document.createElement("a");
     anchor.href = url;
-    anchor.download = `WhatsApp-${name}-${new Date().toISOString().slice(0, 10)}.${rich ? "html" : "txt"}`;
+    anchor.download = filename;
     document.body.append(anchor);
     anchor.click();
     anchor.remove();
     setTimeout(() => URL.revokeObjectURL(url), 30000);
+  }
+  function makePdf(messages, name, photo) {
+    const library = typeof pdfMake !== "undefined" ? pdfMake : globalThis.pdfMake;
+    if (!library?.createPdf) throw new Error("Biblioteca pdfMake indisponível. Salve o script e recarregue o WhatsApp.");
+    const green = "#124b3c",
+      muted = "#53665e";
+    const audios = messages.filter(isAudio),
+      done = audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
+    const stat = (n, t) => ({
+      stack: [
+        { text: String(n), fontSize: 21, bold: true, color: green },
+        { text: t, fontSize: 9, color: muted },
+      ],
+      alignment: "center",
+      margin: [0, 9, 0, 9],
+    });
+    const avatar = photo
+      ? { image: photo, width: 56, height: 56 }
+      : {
+          text: name
+            .trim()
+            .split(/\s+/)
+            .slice(0, 2)
+            .map((x) => x[0])
+            .join("")
+            .toUpperCase(),
+          fontSize: 25,
+          bold: true,
+          color: green,
+          width: 56,
+          alignment: "center",
+          margin: [0, 12, 0, 0],
+        };
+    const content = [
+      { canvas: [{ type: "rect", x: 0, y: 0, w: 511, h: 5, color: green }], margin: [0, 0, 0, 16] },
+      {
+        columns: [
+          avatar,
+          {
+            width: "*",
+            stack: [
+              { text: "WHATSAPP | REGISTRO DE CONVERSA", fontSize: 9, bold: true, color: muted },
+              { text: name, fontSize: 23, bold: true, color: green, margin: [0, 4, 0, 4] },
+              { text: "Exportado em " + new Date().toLocaleString("pt-BR"), fontSize: 9, color: muted },
+            ],
+          },
+        ],
+        columnGap: 14,
+      },
+      { text: "Período: " + conversationDate(messages[0]?.timestamp) + " — " + conversationDate(messages.at(-1)?.timestamp), fontSize: 9, color: muted, margin: [0, 12, 0, 8] },
+      { table: { widths: ["*", "*", "*"], body: [[stat(messages.length, "Mensagens"), stat(audios.length, "Áudios"), stat(done, "Transcritos")]] }, layout: { fillColor: () => "#eef5f1", hLineWidth: () => 0, vLineWidth: () => 1, vLineColor: () => "#ffffff" } },
+      { text: "Histórico disponível no WhatsApp Web; pode ser parcial. Transcrições automáticas podem conter erros. Fuso: " + Intl.DateTimeFormat().resolvedOptions().timeZone, fontSize: 8, color: muted, margin: [0, 10, 0, 14] },
+    ];
+    let day = "";
+    for (const m of messages) {
+      const date = m.timestamp ? new Date(m.timestamp * 1000).toLocaleDateString("pt-BR") : "Data indisponível";
+      if (date !== day) {
+        day = date;
+        content.push({ text: date, bold: true, color: green, fontSize: 11, margin: [0, 12, 0, 5], headlineLevel: 1 });
+      }
+      const audio = isAudio(m),
+        text = conversationText(m),
+        direction = typeof m.fromMe === "boolean" ? (m.fromMe ? "Enviada" : "Recebida") + " | " : "";
+      // Separate rows allow very long transcriptions to span pages.
+      const header = {
+        columns: [
+          { text: m.contactName || "Remetente desconhecido", bold: true, color: green, width: "*" },
+          { text: direction + conversationDate(m.timestamp), fontSize: 8, color: muted, width: "auto", alignment: "right" },
+        ],
+        columnGap: 8,
+      };
+      const rows = [[header]];
+      if (audio) {
+        const split = text.indexOf("\n");
+        rows.push([{ text: text.slice(0, split), bold: true, color: green, fontSize: 9 }]);
+        rows.push([{ text: text.slice(split + 1), fontSize: 10.5, lineHeight: 1.25 }]);
+      } else rows.push([{ text, fontSize: 10.5, lineHeight: 1.25 }]);
+      content.push({
+        table: { widths: ["*"], headerRows: 1, keepWithHeaderRows: 1, body: rows },
+        layout: {
+          fillColor: () => (audio ? "#f0f8f4" : m.fromMe ? "#f1f5f9" : "#ffffff"),
+          hLineWidth: (i) => (i === 0 || i === rows.length ? 0.5 : 0),
+          vLineWidth: (i) => (i === 0 ? 2 : 0.5),
+          hLineColor: () => "#d8e4de",
+          vLineColor: () => (audio ? "#24836b" : "#d8e4de"),
+          paddingLeft: () => 10,
+          paddingRight: () => 10,
+          paddingTop: () => 5,
+          paddingBottom: () => 5,
+        },
+        margin: [0, 0, 0, 6],
+      });
+    }
+    return new Promise((resolve, reject) => {
+      try {
+        library
+          .createPdf({
+            pageSize: "A4",
+            pageMargins: [42, 45, 42, 45],
+            info: { title: "WhatsApp - " + name, author: "WhatsApp Audio Transcriber" },
+            defaultStyle: { font: "Roboto", fontSize: 10, color: "#20342d" },
+            header: (page) => (page > 1 ? { text: "WHATSAPP | " + name, fontSize: 8, color: muted, margin: [42, 20, 42, 0] } : null),
+            footer: (page, total) => ({
+              columns: [
+                { text: "Registro de conversa | " + UI_VERSION, color: muted },
+                { text: `Página ${page} de ${total}`, alignment: "right", color: muted },
+              ],
+              fontSize: 8,
+              margin: [42, 12, 42, 0],
+            }),
+            pageBreakBefore: (node, following) => node.headlineLevel === 1 && following.length === 0,
+            content,
+          })
+          .getBlob(resolve);
+      } catch (e) {
+        reject(e);
+      }
+    });
+  }
+  async function exportConversation(format) {
+    if (exportBusy) return;
+    syncActiveChat();
+    const epoch = chatEpoch;
+    const status = document.querySelector("#wat-export-status");
+    exportBusy = true;
+    try {
+      if (!conversationMessages.size && !conversationLoading) await loadConversation(false);
+      if (epoch !== chatEpoch || syncActiveChat()) throw new Error("Conversa alterada. Exporte novamente.");
+      if (!conversationPage || !conversationMessages.size) throw new Error("Nenhuma mensagem disponível para exportação.");
+      const name = String(conversationPage.chatName || "Conversa");
+      const filename = `WhatsApp-${name.replace(/[<>:"/\\|?*\u0000-\u001f]/g, "_").slice(0, 100)}-${new Date().toISOString().slice(0, 10)}.${format}`;
+      const freshPhoto = captureContactPhoto(name);
+      if (freshPhoto) conversationPhoto = freshPhoto.data;
+      const photo = document.querySelector("#wat-export-photo").checked ? conversationPhoto : "";
+      if (format === "pdf") {
+        status.textContent = "Gerando PDF diretamente…";
+        const messages = [...conversationMessages.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+        const blob = await makePdf(messages, name, photo);
+        if (epoch !== chatEpoch || syncActiveChat()) throw new Error("Conversa alterada. Exporte novamente.");
+        downloadBlob(blob, filename);
+      } else {
+        const content = buildConversationExport(format === "html");
+        downloadBlob(new Blob(["\uFEFF", content.replace(/\r?\n/g, "\r\n")], { type: format === "html" ? "text/html;charset=utf-8" : "text/plain;charset=utf-8" }), filename);
+      }
+      status.textContent = `Arquivo ${format.toUpperCase()} gerado. ${format === "pdf" ? (photo ? "Foto incluída." : "Foto não disponível ou desativada.") : ""}`;
+    } catch (error) {
+      status.textContent = error.message;
+    } finally {
+      exportBusy = false;
+    }
   }
 
   function formatDuration(seconds) {
@@ -1125,34 +1490,54 @@
       <div class="wat-status">🎤 Áudio recebido · Na fila</div>
       <div class="wat-text"></div>
       <div class="wat-meta">Áudio: ${formatDuration(message.duration)}</div>
+      <button class="wat-copy" type="button" hidden>Copiar</button>
     `;
     element.querySelector(".wat-contact").textContent = message.contactName || "Contato desconhecido";
     list.append(element);
     list.scrollTop = list.scrollHeight;
-    return { message, fullId, element };
+    const item = { message, fullId, element };
+    const copyButton = element.querySelector(".wat-copy");
+    copyButton.title = "Copiar remetente, transcrição, data, hora e duração do áudio";
+    copyButton.addEventListener("click", async () => {
+      copyButton.disabled = true;
+      try {
+        const duration = message.duration == null ? "Indisponível" : formatDuration(message.duration);
+        const content = `Remetente: ${message.contactName || "Remetente desconhecido"}\n` + `Data e hora: ${conversationDate(message.timestamp)}\nDuração: ${duration}\n\n` + `Transcrição:\n${item.transcription}`;
+        await GM_setClipboard(content, "text");
+        copyButton.textContent = "Copiado!";
+      } catch (error) {
+        copyButton.textContent = "Falha ao copiar. Tentar novamente";
+      } finally {
+        copyButton.disabled = false;
+        setTimeout(() => {
+          copyButton.textContent = "Copiar";
+        }, 2500);
+      }
+    });
+    return item;
   }
 
   function setItemState(item, status, text = "", canRetry = false) {
     item.canRetry = canRetry;
+    item.busy = !canRetry && !status.startsWith("📝");
     updateHistorySelection();
     const statusElement = item.element.querySelector(".wat-status");
     const textElement = item.element.querySelector(".wat-text");
     if (!statusElement || !textElement) return;
     statusElement.textContent = status;
     textElement.textContent = text;
+    item.element.querySelector(".wat-copy").hidden = typeof item.transcription !== "string";
     item.element.querySelector(".wat-retry")?.remove();
 
-    if (canRetry) {
+    if (canRetry || !item.busy) {
       const button = document.createElement("button");
       button.className = "wat-retry";
       button.type = "button";
-      button.textContent = "Tentar novamente";
+      button.textContent = canRetry ? "Tentar novamente" : "Retranscrever áudio";
       button.addEventListener(
         "click",
         () => {
-          button.remove();
-          setItemState(item, "🎤 Áudio recebido · Na fila");
-          transcriptionQueue.push(item);
+          if (!enqueueAudio(item.message, true)) return;
           void processQueue();
         },
         { once: true },
@@ -1188,8 +1573,7 @@
   }
 
   async function settingsRequest(method, settings) {
-    const response = await gmRequest({ method, url: SETTINGS_URL, timeout: 8000,
-      ...(settings ? { headers: { "Content-Type": "application/json" }, data: JSON.stringify(settings) } : {}) });
+    const response = await gmRequest({ method, url: SETTINGS_URL, timeout: 8000, ...(settings ? { headers: { "Content-Type": "application/json" }, data: JSON.stringify(settings) } : {}) });
     const result = typeof response.response === "string" ? JSON.parse(response.response) : response.response;
     if (response.status === 404) throw new Error("Reinicie o backend para disponibilizar as configurações desta atualização.");
     if (response.status !== 200 || !result?.success) throw new Error(result?.error || "Não foi possível acessar as configurações do backend.");
@@ -1200,7 +1584,7 @@
     const indicator = document.querySelector("#wat-system-status");
     const online = backendOnline && bridgeReady && !workerFailed;
     indicator.dataset.state = online ? "online" : "offline";
-    const value = id => document.querySelector(`#${id}`)?.textContent || "—";
+    const value = (id) => document.querySelector(`#${id}`)?.textContent || "—";
     const details = [
       online ? "Sistema conectado" : "Sistema com pendências",
       `Backend: ${value("wat-connection")}`,
@@ -1210,7 +1594,8 @@
       `Execução: ${value("wat-device")}`,
       `Solicitações pendentes: ${value("wat-pending")}`,
       `Ativo há: ${value("wat-uptime")}`,
-      "", "Versões",
+      "",
+      "Versões",
       `Painel: ${UI_VERSION} · Ponte: ${value("wat-bridge-version")}`,
       `WA-JS: ${value("wat-wajs-version")} · Backend: ${value("wat-backend-version")}`,
       `Node.js: ${value("wat-node-version")} · Python: ${value("wat-python-version")}`,
@@ -1252,14 +1637,22 @@
       ]) {
         const select = document.querySelector(id);
         const previous = settingsDirty ? select.value : selected;
-        select.replaceChildren(...options.map(item => {
-          const option = document.createElement("option");
-          option.value = item.value; option.textContent = item.label;
-          return option;
-        }));
-        select.value = options.some(item => item.value === previous) ? previous : selected;
+        select.replaceChildren(
+          ...options.map((item) => {
+            const option = document.createElement("option");
+            option.value = item.value;
+            option.textContent = item.label;
+            return option;
+          }),
+        );
+        select.value = options.some((item) => item.value === previous) ? previous : selected;
       }
-      for (const [id, key] of [["backend", "backend"], ["node", "node"], ["python", "python"], ["whisper", "fasterWhisper"]]) {
+      for (const [id, key] of [
+        ["backend", "backend"],
+        ["node", "node"],
+        ["python", "python"],
+        ["whisper", "fasterWhisper"],
+      ]) {
         document.querySelector(`#wat-${id}-version`).textContent = result.versions?.[key] || "Indisponível";
       }
       settingsAvailable = true;
@@ -1269,7 +1662,10 @@
     } catch (error) {
       settingsAvailable = false;
       settingsMessage(error.message, true);
-    } finally { settingsLoading = false; updateSettingsControls(); }
+    } finally {
+      settingsLoading = false;
+      updateSettingsControls();
+    }
     void refreshDiagnostics();
   }
 
@@ -1291,8 +1687,13 @@
       renderSystemStatus({ ...result.status, settings: result.settings });
       settingsMessage("Configurações salvas. O modelo será carregado quando chegar o próximo áudio.");
       void refreshDiagnostics();
-    } catch (error) { settingsMessage(error.message, true); }
-    finally { settingsSaving = false; updateSettingsControls(); void processQueue(); }
+    } catch (error) {
+      settingsMessage(error.message, true);
+    } finally {
+      settingsSaving = false;
+      updateSettingsControls();
+      void processQueue();
+    }
   }
 
   async function refreshDiagnostics() {
@@ -1307,14 +1708,7 @@
       const worker = result.status.worker;
       backendOnline = true;
       renderSystemStatus(result.status);
-      const workerLabel =
-        worker.status === "loading"
-          ? " · modelo carregando"
-          : worker.status === "ready"
-            ? ` · ${worker.model} pronto`
-            : worker.status === "error"
-              ? " · worker com erro"
-              : "";
+      const workerLabel = worker.status === "loading" ? " · modelo carregando" : worker.status === "ready" ? ` · ${worker.model} pronto` : worker.status === "error" ? " · worker com erro" : "";
       indicator.textContent = `Backend conectado${workerLabel}`;
       indicator.className = "online";
       updateSystemIndicator();
@@ -1391,6 +1785,7 @@
     } finally {
       clearInterval(timer);
     }
+    if (typeof text !== "string") throw new Error("Transcrição inválida retornada pelo backend");
     item.transcription = text;
     setItemState(item, "📝 Transcrição", text);
     log("QUEUE", "Transcrição concluída", item.fullId);
@@ -1453,9 +1848,7 @@
       bridgeReady = Boolean(ready);
       document.querySelector("#wat-bridge-version").textContent = event.data.bridgeVersion || "Versão anterior; atualize a ponte";
       if (event.data.version) document.querySelector("#wat-wajs-version").textContent = event.data.version;
-      document.querySelector("#wat-wa-status").textContent = ready
-        ? `WhatsApp: ponte pronta${event.data.bridgeVersion ? ` (${event.data.bridgeVersion})` : " · atualize o WA Bridge"}`
-        : "WhatsApp: ponte ativa, aguardando o carregamento do WhatsApp…";
+      document.querySelector("#wat-wa-status").textContent = ready ? `WhatsApp: ponte pronta${event.data.bridgeVersion ? ` (${event.data.bridgeVersion})` : " · atualize o WA Bridge"}` : "WhatsApp: ponte ativa, aguardando o carregamento do WhatsApp…";
       updateSystemIndicator();
     }
 
@@ -1490,21 +1883,26 @@
         try {
           const match = /^data:([^,]*);base64,([A-Za-z0-9+/=]*)$/.exec(event.data.audioDataUrl);
           if (!match) throw new Error("O áudio recebido da ponte está inválido.");
-          const bytes = Uint8Array.from(atob(match[2]), char => char.charCodeAt(0));
+          const bytes = Uint8Array.from(atob(match[2]), (char) => char.charCodeAt(0));
           pending.resolve(new Blob([bytes], { type: match[1] || "audio/ogg" }));
-        } catch (error) { pending.reject(error); }
-      }
-      else pending.resolve(event.data.blob);
+        } catch (error) {
+          pending.reject(error);
+        }
+      } else pending.resolve(event.data.blob);
     }
   }
 
-  document.addEventListener("wat-wa-response", event => {
+  document.addEventListener("wat-wa-response", (event) => {
     if (typeof event.detail !== "string") return;
     let data;
-    try { data = JSON.parse(event.detail); } catch { return; }
+    try {
+      data = JSON.parse(event.detail);
+    } catch {
+      return;
+    }
     handleBridgeMessage({ data });
   });
-  window.addEventListener("message", event => {
+  window.addEventListener("message", (event) => {
     if (event.source !== window) return;
     handleBridgeMessage(event);
   });
