@@ -4,6 +4,8 @@ Transforma mensagens de voz do **WhatsApp Web** em texto no seu próprio computa
 
 Este guia foi escrito para quem nunca programou. Você não precisa abrir um terminal, instalar Git ou digitar comandos para a instalação recomendada.
 
+**Versão atual:** painel **0.9.1**, ponte **0.5.1** e servidor **0.2.0**. Veja o [changelog resumido de correções, melhorias e novos recursos](CHANGELOG.md). Para atualizar o navegador, substitua os **dois scripts** no Tampermonkey e recarregue o WhatsApp Web; as cópias `.user.txt` para compartilhar estão na pasta `browser`.
+
 ## O que você precisa
 
 - Um computador **Intel ou AMD com Windows 10 ou 11 de 64 bits (x64)**. Esta instalação não atende Windows de 32 bits nem Windows ARM.
@@ -78,7 +80,11 @@ O ícone **Exportar conversa** fica no cabeçalho, logo após **↺**. A bolinha
 
 As transcrições aparecem também **abaixo do áudio correspondente na conversa**, para mensagens recebidas e enviadas. Enquanto o áudio está na fila ou sendo processado, o espaço mostra o andamento. O painel do Transcritor continua disponível. Ao rolar o histórico ou voltar à conversa, o texto reaparece quando aquela mensagem estiver visível, sem transcrever novamente.
 
-O texto fica em um bloco próprio da mensagem, fora do player de áudio. A versão **0.8.1** reconhece formatos alternativos dos identificadores da tela e usa a ponte **0.4.4** para confirmar correspondências quando necessário. Se a transcrição estiver no painel mas não na conversa, confira **⚙ → Na conversa**: ali aparece quantas transcrições foram associadas às mensagens visíveis. Atualize os dois scripts pelos links da etapa 3, recarregue o WhatsApp Web e transcreva um áudio com a conversa aberta; recarregar a página perde os resultados anteriores desta sessão.
+A caixa de texto acompanha a largura do player de áudio, com até 24 pixels de folga. Ela mantém o alinhamento à esquerda para recebidos e à direita para enviados, quebra linhas e se adapta ao espaço disponível ao redimensionar a janela.
+
+O card tem um cabeçalho com fundo verde claro e o título **Transcrição automática**, além de um espaço de 12 pixels abaixo para separar a próxima mensagem.
+
+O texto fica em um bloco próprio da mensagem, fora do player de áudio. A versão **0.9.1** reconhece formatos alternativos dos identificadores da tela e usa a ponte **0.5.1** para confirmar correspondências quando necessário. Se a transcrição estiver no painel mas não na conversa, confira **⚙ → Na conversa**: ali aparece quantas transcrições foram associadas às mensagens visíveis. Atualize os dois scripts pelos links da etapa 3, recarregue o WhatsApp Web e transcreva um áudio com a conversa aberta; recarregar a página perde os resultados anteriores desta sessão.
 
 No cabeçalho, clique em **Eu** para escolher se deseja transcrever os próprios áudios:
 
@@ -87,7 +93,7 @@ No cabeçalho, clique em **Eu** para escolher se deseja transcrever os próprios
 
 A opção começa desativada e é salva pelo Tampermonkey neste navegador. Ativá-la permite transcrever novos áudios próprios; para áudios antigos, use a busca do painel ou o atalho TXT. A alteração não cancela áudios que já estão na fila nem apaga transcrições prontas.
 
-O texto adicionado à conversa é **local, visível só neste navegador**: não envia mensagens, não altera o áudio original e não aparece para o outro participante. As transcrições ainda ficam apenas na sessão e são perdidas ao recarregar a página. Esta integração requer atualizar **os dois scripts**, painel **0.8.1** e ponte **0.4.4**, e recarregar o WhatsApp Web.
+O texto adicionado à conversa é **local, visível só neste navegador**: não envia mensagens, não altera o áudio original e não aparece para o outro participante. As transcrições ainda ficam apenas na sessão e são perdidas ao recarregar a página. Esta integração requer atualizar **os dois scripts**, painel **0.9.1** e ponte **0.5.1**, e recarregar o WhatsApp Web.
 
 ### Modelo, idioma e status
 
@@ -97,7 +103,7 @@ As preferências ficam em `server/.settings.json`, neste computador, e têm prio
 
 O mesmo painel reúne o status do backend, ponte, motor, modelo atual, dispositivo, solicitações pendentes e tempo ativo; versões do painel, ponte, WA-JS, backend, Node.js, Python e Whisper; e os controles de logs e limpeza. **Atualizar status** consulta novamente essas informações. Use **Fechar**, **Esc** ou clique fora para voltar ao WhatsApp.
 
-As versões desta cópia são painel **0.8.1**, backend **0.2.0** e ponte **0.4.4**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
+As versões desta cópia são painel **0.9.1**, backend **0.2.0** e ponte **0.5.1**. Depois de atualizar os arquivos locais, reinicie o backend com `stop-transcriber.bat` e `start-transcriber.bat`, atualize o painel no Tampermonkey e recarregue o WhatsApp Web.
 
 ## Copiar a conversa e as transcrições sem baixar arquivo
 
@@ -124,7 +130,7 @@ O atalho trabalha com a **conversa aberta**, não com todas as conversas da cont
 
 ## Exportar uma conversa com textos e áudios
 
-Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.8.1** e **WA Bridge 0.4.4**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.4.4)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
+Mantenha os dois scripts do Tampermonkey atualizados: nesta cópia, **WhatsApp Audio Transcriber 0.9.1** e **WA Bridge 0.5.1**. Após salvar os dois, recarregue o WhatsApp Web. Em **⚙ → Status do sistema**, o estado do backend aparece separado da ponte do WhatsApp; para buscar mensagens, deve aparecer **WhatsApp: ponte pronta (0.5.1)**. Uma ponte ausente ou ainda carregando é indicada nesse mesmo local.
 
 Se aparecer **ponte sem resposta**, o painel não conseguiu se comunicar com o script do WhatsApp; isso não depende do Python. As versões acima usam eventos do documento para atravessar os contextos isolados do Tampermonkey. A busca mostra se a ponte recebeu o pedido e se já está consultando o histórico. Se não houver confirmação, ela encerra em cinco segundos e libera os botões para tentar novamente.
 
@@ -153,7 +159,19 @@ Sim, às nove.
 [Áudio · 0:12] Combinado, até amanhã!
 ```
 
-Os áudios incluem **somente as transcrições já concluídas nesta aba**. Para incluí-las, transcreva os áudios desejados antes de exportar. Buscar o histórico não transcreve todos os áudios automaticamente. Áudios sem transcrição são identificados como tal; imagens, vídeos e outros tipos aparecem como indicações, com legenda quando disponível. Os arquivos de mídia não são anexados à exportação.
+Os áudios incluem **somente as transcrições já concluídas nesta aba**. Para incluí-las, transcreva os áudios desejados antes de exportar. Buscar o histórico não transcreve todos os áudios automaticamente. Áudios sem transcrição são identificados como tal. No TXT e no HTML, imagens, vídeos e outros tipos continuam aparecendo como indicações, com legenda quando disponível.
+
+### PDF com avatar, imagens e aparência de conversa
+
+Ao clicar em **Baixar PDF**, o programa prepara o avatar do contato ou grupo e as mídias das mensagens carregadas. O PDF mostra mensagens recebidas à esquerda e enviadas à direita, fotos e legendas, figurinhas estáticas e as transcrições dos áudios com cabeçalho destacado. Vídeos aparecem como prévias estáticas quando o WhatsApp fornece uma miniatura; não são reproduzidos dentro do PDF. Imagens enviadas como documentos também entram quando são identificadas como imagem.
+
+Antes de montar o PDF, o programa consulta novamente as mensagens mais recentes, incluindo respostas enviadas por você depois da última mensagem recebida. Essa atualização preserva o histórico antigo que você já carregou. Se outra busca estiver em andamento, aguarde terminar e clique novamente em **Baixar PDF**.
+
+Mantenha a conversa aberta enquanto aparecer **Preparando imagens do PDF**. Essa etapa pode demorar conforme a quantidade de mídias. A foto visível no cabeçalho tem prioridade, com consulta à API de perfil como alternativa; desmarque **Incluir foto do contato no PDF, se disponível** para omiti-la. Se o Tampermonkey solicitar acesso aos domínios de imagem `whatsapp.net` ou `fbcdn.net` (incluindo `pps.whatsapp.net` e `mmg.whatsapp.net`), permita para preparar o avatar.
+
+O avatar já visível no cabeçalho tem prioridade, incluindo quando é exibido como fundo de um elemento. A ponte pode ler essa imagem no contexto da própria página antes de tentar a API de perfil. Fotos dos domínios `whatsapp.net` e `fbcdn.net` também têm uma alternativa de carregamento pela extensão. Quando nenhuma alternativa funciona, a mensagem final informa o motivo após **Avatar indisponível**; esse texto ajuda a diagnosticar o caso.
+
+As imagens são incorporadas ao PDF, sem precisar abrir links depois. São ajustadas para até 1280 pixels para equilibrar qualidade e tamanho do arquivo; cada mídia original pode ter até 25 MB. Se a imagem original não estiver disponível, uma prévia pode ser usada e será identificada. Mídias apagadas, protegidas ou indisponíveis são sinalizadas no PDF e no resultado da exportação, preservando as mensagens e legendas. O avatar também depende da disponibilidade e privacidade do contato. Trocar de conversa durante a preparação impede o download para evitar misturar contatos.
 
 Mantenha a conversa aberta durante a busca. Para exportar outra conversa, use **Nova conversa**, abra a outra e carregue as mensagens. Não é possível misturar conversas na mesma busca. O máximo retroativo depende do que o WhatsApp Web disponibiliza e pode ser apenas parte da conversa; não recupera mensagens apagadas nem garante todo o histórico do celular. Ao recarregar a aba, o histórico carregado e as transcrições desta sessão são perdidos; os arquivos já baixados permanecem no computador.
 
@@ -192,6 +210,7 @@ A série usada neste projeto é **Python 3.13 de 64 bits**. Não baixe simplesme
 | Erro de DLL, `VCRUNTIME` ou motor Python não carrega | Instale o [Microsoft Visual C++ Redistributable x64 oficial](https://aka.ms/vs/17/release/vc_redist.x64.exe) e execute `instalar.bat` novamente. Esse componente pode pedir permissão de administrador. |
 | Backend desconectado | Execute `start-transcriber.bat` e abra [a verificação local](http://127.0.0.1:3210/health). Se falhar, execute `instalar.bat`. Autorize `127.0.0.1` no Tampermonkey. |
 | O painel não aparece | Confira se os dois scripts estão habilitados e se **Permitir scripts de usuário** está ativo nos detalhes da extensão. Recarregue o WhatsApp Web. |
+| Acentos e ícones aparecem como `Ã`, `â` ou `ðŸ` | O código foi interpretado com outra codificação antes de ser instalado ou copiado. Substitua todo o conteúdo dos dois scripts existentes no Tampermonkey pelos arquivos corrigidos da pasta `browser`, salve com **Ctrl+S** e recarregue o WhatsApp Web. O painel **0.9.1** e a ponte **0.5.1** usam arquivos ASCII com escapes Unicode, preservando acentos e ícones mesmo ao copiar de editores que usam Windows-1252. Confira as versões em **⚙** e mantenha só uma cópia ativa de cada script. |
 | O primeiro áudio demora muito | O modelo precisa ser baixado e carregado. Confira a internet e clique em **Logs** no painel. Cada pedido tem limite de 10 minutos; tente de novo se o download inicial exceder esse prazo. |
 | O programa não iniciou com o Windows | Execute `instalar-inicializacao-automatica.bat` novamente. Confira se o aplicativo não foi desabilitado em **Configurações → Aplicativos → Inicialização** e se a pasta não foi movida. |
 | Porta em uso / `EADDRINUSE` | Se a verificação local responder, o programa pode já estar ativo. Encerre a instância anterior com `stop-transcriber.bat`; se foi iniciada manualmente num terminal, use **Ctrl+C** nesse terminal. |
@@ -200,6 +219,8 @@ A série usada neste projeto é **Python 3.13 de 64 bits**. Não baixe simplesme
 Para encontrar os arquivos de registro, pressione **Windows+R**, cole `%LOCALAPPDATA%\WhatsAppTranscriber` e pressione Enter. Consulte `server.log`, `server-error.log` e, se houver falha ao iniciar, `startup-error.log`. Eles ajudam a descobrir o erro; não publique logs sem revisar os dados pessoais.
 
 ## Atualizar ou remover
+
+**Enviar a atualização do navegador por mensagem:** os arquivos [whatsapp-transcriber.user.txt](browser/whatsapp-transcriber.user.txt) (painel) e [whatsapp-transcriber-wa-bridge.user.txt](browser/whatsapp-transcriber-wa-bridge.user.txt) (ponte) contêm o código completo e atualizado, com proteção para acentos e ícones. Envie esses dois arquivos ao testador. Ele deve abrir cada `.txt`, copiar todo o conteúdo, substituir todo o código do script correspondente no Tampermonkey e salvar com **Ctrl+S**. Depois, deve recarregar o WhatsApp Web. Não é necessário renomear os arquivos nem criar scripts duplicados.
 
 **Atualizar (instalação feita pelo ZIP):**
 
@@ -221,6 +242,10 @@ O áudio é obtido do WhatsApp e enviado ao servidor local em `127.0.0.1`. A tra
 Os resultados, o histórico carregado, a fila e os diagnósticos do painel ficam em memória e são perdidos ao recarregar a página. Os áudios são processados em memória, limitados a 25 MB por pedido. Não há banco de dados. A exportação PDF/TXT/HTML ocorre somente ao clicar no botão correspondente e contém dados da conversa; cuide do arquivo baixado. Revise as transcrições: a qualidade depende do áudio e do modelo.
 
 ## Informações para quem desenvolve
+
+Os dois userscripts são distribuídos como **ASCII**, com caracteres acentuados e símbolos escritos como escapes JavaScript (`\u00e1`, por exemplo). A interface continua em português. Isso evita corrupção ao abrir o arquivo como Windows-1252 antes de copiar para o Tampermonkey. Após editar textos nesses arquivos, execute `node scripts/normalize-userscripts.mjs`; a suíte verifica que os arquivos continuam independentes da codificação. Não aplique essa conversão ao README, que permanece em UTF-8.
+
+O mesmo comando sempre atualiza os dois `.user.txt` compartilháveis da pasta `browser`. Os testes conferem que cada `.txt` é idêntico ao `.user.js` correspondente, para evitar distribuir uma cópia antiga.
 
 - `browser/whatsapp-transcriber-wa-bridge.user.js`: WA-JS, histórico e download do áudio.
 - `browser/whatsapp-transcriber.user.js`: painel, fila e comunicação com o servidor.

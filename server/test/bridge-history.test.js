@@ -5,9 +5,10 @@ import vm from 'node:vm';
 
 const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.js', import.meta.url), 'utf8');
 
-function setup({ chatId = '123@c.us', messages, contact = async () => ({ name: 'Cliente' }) }) {
+function setup({ chatId = '123@c.us', messages, contact = async () => ({ name: 'Cliente' }), chatExtras = {} }) {
   const sent = [];
   const timers = new Map();
+  const queries = [];
   let handler, sequence = 0;
   const window = { addEventListener(_type, callback) { handler = callback; }, postMessage(data) { sent.push(data); } };
   vm.runInNewContext(bridge, {
@@ -19,11 +20,36 @@ function setup({ chatId = '123@c.us', messages, contact = async () => ({ name: '
     WPP: {
       version: 'test', loader: { onReady(fn) { fn(); } }, on() {},
       contact: { get: contact },
-      chat: { getActiveChat: () => ({ id: chatId, name: 'Cliente' }), getMessages: async () => messages },
+      chat: { getActiveChat: () => ({ id: chatId, name: 'Cliente', ...chatExtras }), getMessages: async (_id, options) => { queries.push(options); return messages; } },
     },
   });
-  return { sent, timers, request: action => handler({ source: window, data: { source: 'wat-ui', action, requestId: action } }) };
+  return { sent, timers, queries, request: (action, args = {}) => handler({ source: window, data: { source: 'wat-ui', action, requestId: action, ...args } }) };
 }
+
+test('historico recente inclui respostas enviadas depois da ultima mensagem recebida', async () => {
+  const received = { id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Recebida' };
+  const sent = { id: 'true_123@c.us_new', type: 'chat', t: 200, body: 'Minha resposta mais recente' };
+  const fixture = setup({ messages: [received], chatExtras: {
+    msgs: { getModelsArray: () => [received, sent] }, getLastMsgKeyForAction: () => sent.id,
+  } });
+  await fixture.request('conversation-history');
+  assert.equal(fixture.queries[0].id, sent.id, 'Ancora na ultima mensagem, incluindo enviadas');
+  const result = fixture.sent.find(message => message.action === 'conversation-history-result');
+  assert.deepEqual(Array.from(result.messages, message => message.fullId), [received.id, sent.id]);
+  assert.equal(result.messages[1].text, sent.body);
+  assert.equal(result.messages[1].fromMe, true);
+});
+
+test('busca de antigas preserva cursor e nao mistura a pagina recente', async () => {
+  const old = { id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Antiga' };
+  const recent = { id: 'true_123@c.us_new', type: 'chat', t: 200, body: 'Recente' };
+  const fixture = setup({ messages: [old], chatExtras: { msgs: { getModelsArray: () => [recent] } } });
+  await fixture.request('conversation-history', { before: 'false_123@c.us_cursor' });
+  assert.equal(fixture.queries[0].id, 'false_123@c.us_cursor');
+  const result = fixture.sent.find(message => message.action === 'conversation-history-result');
+  assert.equal(result.messages.length, 1);
+  assert.equal(result.messages[0].fullId, old.id);
+});
 
 test('historico de audios inclui os enviados e identifica o remetente como Voce', async () => {
   const fixture = setup({ messages: [

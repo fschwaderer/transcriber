@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const ui = readFileSync(new URL('../../browser/whatsapp-transcriber.user.js', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.js', import.meta.url), 'utf8');
 
-function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null, transcriptionFailure = false, preferences = new Map(), transcriptionText = 'Transcricao confirmada', domMessageAliases = new Map() } = {}) {
+function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null, transcriptionFailure = false, preferences = new Map(), transcriptionText = 'Transcricao confirmada', domMessageAliases = new Map(), pdfMessages = new Map(), pdfMedia = new Map(), profilePhotoUrl = '', simulatePdfImages = false, imageLoadErrors = new Set(), remoteImageResponse = null, avatarFetchData = '' } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
     url: 'https://web.whatsapp.com/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
@@ -21,6 +21,29 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
   const saves = [];
   const copies = [];
   const files = [];
+  const pdfDefinitions = [], pdfAssetCalls = [], canvasDraws = [], downloadIds = [];
+  const png = 'data:image/png;base64,iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  if (avatarFetchData) page.fetch = async () => ({ ok: true, blob: async () => new page.Blob([Uint8Array.from(Buffer.from(avatarFetchData, 'base64'))], { type: 'image/png' }) });
+  if (simulatePdfImages) {
+    const create = page.document.createElement.bind(page.document);
+    page.document.createElement = (name, options) => {
+      const element = create(name, options);
+      if (name.toLowerCase() === 'img') {
+        Object.defineProperty(element, 'naturalWidth', { get: () => 400 });
+        Object.defineProperty(element, 'naturalHeight', { get: () => 300 });
+        Object.defineProperty(element, 'src', {
+          get() { return this.getAttribute('src') || ''; },
+          set(value) { this.setAttribute('src', value); queueMicrotask(() => imageLoadErrors.has(value) ? this.onerror?.() : this.onload?.()); },
+        });
+      }
+      return element;
+    };
+    page.HTMLCanvasElement.prototype.getContext = function () { return {
+      beginPath() {}, arc() {}, clip() {}, fillRect() {},
+      drawImage(image) { canvasDraws.push(image.src); },
+    }; };
+    page.HTMLCanvasElement.prototype.toDataURL = () => png;
+  }
   page.URL.createObjectURL = blob => {
     const url = `blob:test-${files.length}`;
     files.push({ blob, url });
@@ -46,20 +69,31 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     const data = JSON.parse(event.detail);
     if (data.action === 'request-progress') progress.push(data.message);
   });
+  page.document.addEventListener('wat-ui-request', event => {
+    const data = JSON.parse(event.detail);
+    if (data.action === 'pdf-asset') pdfAssetCalls.push(data);
+  });
   page.postMessage = data => queueMicrotask(() => {
     if (page.closed) return;
     page.dispatchEvent(new page.MessageEvent('message', { data, source: page, origin: page.location.origin }));
   });
   page.WPP = {
     version: 'test', loader: { onReady(callback) { callback(); } }, on(name, callback) { messageListeners.set(name, callback); },
-    contact: { get: async () => ({ name: 'Cliente' }) },
+    contact: { get: async () => ({ name: 'Cliente' }), getProfilePictureUrl: async () => profilePhotoUrl },
     chat: {
       async getMessageById(id) {
         if (domMessageAliases.has(id)) return domMessageAliases.get(id);
+        if (pdfMessages.has(id)) return pdfMessages.get(id);
         throw new Error('Mensagem nao localizada');
       },
-      async downloadMedia() {
+      async downloadMedia(id) {
         downloads++;
+        downloadIds.push(id);
+        if (pdfMedia.has(id)) {
+          const media = pdfMedia.get(id);
+          if (media instanceof Error) throw media;
+          return new page.Blob([Uint8Array.from(page.atob(media.base64), ch => ch.charCodeAt(0))], { type: media.type });
+        }
         return new page.Blob(['audio de teste'], { type: 'audio/ogg' });
       },
       getActiveChat: () => ({ id: '123@c.us', name: 'Cliente' }),
@@ -90,6 +124,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     FormData: page.FormData, setTimeout: setTimer, clearTimeout: clearTimer,
     setInterval() {}, clearInterval() {}, atob: page.atob.bind(page),
     MutationObserver: page.MutationObserver,
+    pdfMake: { createPdf(definition) { pdfDefinitions.push(definition); return { getBlob(callback) { callback(new page.Blob(['%PDF-test'], { type: 'application/pdf' })); } }; } },
     GM_getValue(key, fallback) { return preferences.has(key) ? preferences.get(key) : fallback; },
     GM_setValue(key, value) { preferences.set(key, value); },
     GM_setClipboard(text, type) {
@@ -97,6 +132,11 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       copies.push({ text, type });
     },
     GM_xmlhttpRequest(options) {
+      if (options.responseType === 'arraybuffer') {
+        if (remoteImageResponse) options.onload(remoteImageResponse);
+        else options.onerror();
+        return;
+      }
       if (backendOffline) { options.onerror(); return; }
       if (options.url.endsWith('/settings')) {
         if (settingsMissing) { options.onload({ status: 404, response: {} }); return; }
@@ -143,6 +183,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     preferences,
     emitMessage(message) { return messageListeners.get('chat.new_message')(message); },
     files,
+    pdfDefinitions, pdfAssetCalls, canvasDraws, downloadIds,
     async fileText(index = 0) {
       return new Promise((resolve, reject) => {
         const reader = new page.FileReader();
@@ -167,13 +208,37 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
   };
 }
 
+test('scripts preservam acentos e icones mesmo abertos como Windows-1252', t => {
+  assert.equal(readFileSync(new URL('../../browser/whatsapp-transcriber.user.txt', import.meta.url), 'utf8'), ui, 'TXT do painel deve corresponder ao codigo atual');
+  assert.equal(readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.txt', import.meta.url), 'utf8'), bridge, 'TXT da ponte deve corresponder ao codigo atual');
+  for (const source of [ui, bridge]) {
+    assert.doesNotMatch(source, /[^\x00-\x7f]/);
+    const bytes = new TextEncoder().encode(source);
+    assert.equal(new TextDecoder('windows-1252').decode(bytes), source);
+  }
+  const app = install(t);
+  assert.match(app.find('#wat-heading').textContent, /🎤 Transcritor/);
+  assert.equal(app.find('#wat-reset-position').textContent, '↺');
+  assert.equal(app.find('#wat-settings-toggle').textContent, '⚙');
+  const styles = app.find('#wat-panel').ownerDocument.head.textContent;
+  assert.ok(styles.includes('Aguardando novos áudios…'));
+});
+
+test('cabecalho permite quebra de linha para manter atalhos acessiveis com zoom', t => {
+  const app = install(t);
+  const page = app.find('#wat-panel').ownerDocument.defaultView;
+  assert.equal(page.getComputedStyle(app.find('#wat-title-row')).flexWrap, 'wrap');
+  assert.equal(page.getComputedStyle(app.find('#wat-actions')).flexWrap, 'wrap');
+  assert.equal(page.getComputedStyle(app.find('#wat-actions')).maxWidth, '100%');
+});
+
 test('buscas recebem respostas entre contextos isolados sem duplicar consultas', async t => {
   const app = install(t, { failDragging: true });
   app.find('#wat-history-search').click();
   await app.flush();
   assert.equal(app.find('#wat-history-list').querySelectorAll('input').length, 1);
   assert.equal(app.find('#wat-history-search').disabled, false);
-  assert.match(app.find('#wat-wa-status').textContent, /ponte pronta \(0\.4\.4\)/);
+  assert.match(app.find('#wat-wa-status').textContent, /ponte pronta \(0\.5\.1\)/);
   app.find('#wat-export-load').click();
   await app.flush();
   assert.match(app.find('#wat-export-status').textContent, /2 mensagem/);
@@ -550,8 +615,8 @@ test('transcricao aparece sob o audio correto e acompanha remontagem e reciclage
   let row = main.querySelector('[data-id="false_123@c.us_audio"]');
   const note = row.querySelector('.wat-inline-transcription');
   assert.ok(note);
-  assert.equal(note.parentElement, row, 'Fica fora do player com altura fixa');
-  assert.equal(note.previousElementSibling.getAttribute('data-testid'), 'msg-container');
+  assert.equal(note.parentElement.parentElement, row, 'Fica fora do player com altura fixa');
+  assert.equal(note.parentElement.previousElementSibling.getAttribute('data-testid'), 'msg-container');
   assert.match(note.textContent, /Olá <img/);
   assert.equal(note.querySelector('img'), null, 'Texto nao vira HTML executavel');
   assert.equal(main.querySelector('[data-id="false_outra@c.us_audio"] .wat-inline-transcription'), null);
@@ -577,13 +642,47 @@ test('transcricao fica fora do player recortado com ID no filho e raiz alternati
   for (let i = 0; i < 50 && !root.querySelector('.wat-inline-transcription')?.textContent.includes('Transcricao confirmada'); i++) await app.flush();
   const note = root.querySelector('.wat-inline-transcription');
   assert.ok(note);
-  assert.equal(note.parentElement, root.querySelector('.message-in'));
+  assert.equal(note.parentElement.parentElement, root.querySelector('.message-in'));
   assert.equal(root.querySelector('[data-testid="msg-container"]').contains(note), false);
-  assert.equal(document.defaultView.getComputedStyle(note.parentElement).overflow, 'visible');
+  assert.equal(document.defaultView.getComputedStyle(note.parentElement.parentElement).overflow, 'visible');
   assert.equal(document.defaultView.getComputedStyle(note).display, 'block');
   assert.match(app.find('#wat-inline-status').textContent, /1 transcrição/);
   note.replaceChildren(); await app.flush();
   assert.match(note.textContent, /Transcricao confirmada/, 'Reconstrucao parcial do texto nao quebra o observador');
+});
+
+test('transcricao acompanha largura do audio e alinhamento dos recebidos e enviados', async t => {
+  const app = install(t, { preferences: new Map([['transcribe-own-audios', true]]) });
+  const document = app.find('#wat-panel').ownerDocument;
+  const root = document.createElement('div'); root.id = 'main';
+  root.innerHTML = '<div class="message-in" data-id="false_123@c.us_in"><div data-testid="audio-message">Player</div></div><div class="message-out" data-id="true_123@c.us_out"><div data-testid="audio-message">Player</div></div>';
+  document.body.append(root);
+  const rect = (left, width) => ({ left, right: left + width, width, top: 0, bottom: 70, height: 70 });
+  let incomingWidth = 336;
+  const incoming = root.querySelector('.message-in');
+  const outgoing = root.querySelector('.message-out');
+  incoming.getBoundingClientRect = () => rect(0, 1200);
+  outgoing.getBoundingClientRect = () => rect(0, 1200);
+  incoming.querySelector('[data-testid="audio-message"]').getBoundingClientRect = () => rect(67, incomingWidth);
+  outgoing.querySelector('[data-testid="audio-message"]').getBoundingClientRect = () => rect(800, 336);
+  await app.emitMessage({ id: 'false_123@c.us_in', type: 'ptt', t: 100, duration: 12 });
+  await app.emitMessage({ id: 'true_123@c.us_out', type: 'ptt', t: 101, duration: 12 });
+  for (let i = 0; i < 50 && [...root.querySelectorAll('.wat-inline-transcription')].filter(el => el.textContent.includes('Transcricao confirmada')).length < 2; i++) await app.flush();
+  const receivedNote = incoming.querySelector('.wat-inline-transcription');
+  const sentNote = outgoing.querySelector('.wat-inline-transcription');
+  assert.equal(receivedNote.style.getPropertyValue('--wat-inline-width'), '360px', '336px de audio + 24px de folga');
+  assert.equal(sentNote.style.getPropertyValue('--wat-inline-width'), '360px');
+  assert.equal(receivedNote.parentElement.style.justifyContent, 'flex-start');
+  assert.equal(receivedNote.parentElement.style.paddingLeft, '67px');
+  assert.equal(sentNote.parentElement.style.justifyContent, 'flex-end');
+  assert.equal(sentNote.parentElement.style.paddingRight, '64px');
+  incomingWidth = 280;
+  document.defaultView.dispatchEvent(new document.defaultView.Event('resize')); await app.flush();
+  assert.equal(receivedNote.style.getPropertyValue('--wat-inline-width'), '304px');
+  incoming.getBoundingClientRect = () => rect(0, 240);
+  document.defaultView.dispatchEvent(new document.defaultView.Event('resize')); await app.flush();
+  assert.equal(receivedNote.parentElement.style.paddingLeft, '0px', 'Em tela estreita nao consome largura com recuo');
+  assert.equal(document.defaultView.getComputedStyle(receivedNote).maxWidth, '100%');
 });
 
 test('identificador de grupo com participante e dominio de telefone sao reconhecidos', async t => {
@@ -684,6 +783,143 @@ test('preferencia dos proprios audios controla historico e TXT automatico', asyn
   await app.flush();
   assert.equal(app.uploads(), 2);
   assert.match(await app.fileText(1), /2 mensagens \| 2 áudios \| 2 transcritos/);
+});
+
+test('PDF atualiza as ultimas mensagens recebidas e enviadas sem perder o historico antigo', async t => {
+  const app = install(t, { messageBatches: [
+    [{ id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Mensagem antiga preservada' }],
+    [{ id: 'false_123@c.us_new', type: 'chat', t: 200, body: 'Ultima recebida' }, { id: 'true_123@c.us_new', type: 'chat', t: 201, body: 'Ultima enviada' }],
+  ] });
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-photo').checked = false;
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.calls(), 2, 'Consulta as recentes novamente ao exportar');
+  assert.equal(app.files.length, 1);
+  const content = JSON.stringify(app.pdfDefinitions[0]);
+  assert.match(content, /Mensagem antiga preservada/);
+  assert.match(content, /Ultima recebida/);
+  assert.match(content, /Ultima enviada/);
+});
+
+test('PDF usa avatar visivel como fundo de elemento mesmo sem resposta da API de perfil', async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  const app = install(t, { simulatePdfImages: true, avatarFetchData: png, profilePhotoUrl: '' });
+  const document = app.find('#wat-panel').ownerDocument;
+  const root = document.createElement('section'); root.setAttribute('role', 'main');
+  root.innerHTML = '<header><span title="Cliente">Cliente</span><div data-testid="avatar" style="background-image:url(blob:https://web.whatsapp.com/avatar)"></div></header>';
+  document.body.append(root);
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.match(app.find('#wat-export-status').textContent, /Avatar incluído/);
+  assert.ok(app.canvasDraws.some(source => source === `data:image/png;base64,${png}`));
+});
+
+test('PDF busca avatar mesmo com nomes diferentes e inclui fotos, legendas e transcricoes', async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  const photo = { id: 'false_123@c.us_photo', type: 'image', t: 100, caption: 'Legenda da foto' };
+  const app = install(t, { simulatePdfImages: true, profilePhotoUrl: 'https://pps.whatsapp.net/avatar.jpg',
+    pdfMessages: new Map([[photo.id, photo]]), pdfMedia: new Map([[photo.id, { base64: png, type: 'image/png' }]]),
+    messageBatches: [[photo, { id: 'false_123@c.us_audio', type: 'ptt', t: 101, duration: 12 }, { id: 'true_123@c.us_text', type: 'chat', t: 102, body: 'Minha resposta' }]] });
+  const document = app.find('#wat-panel').ownerDocument;
+  const main = document.createElement('div'); main.id = 'main';
+  main.innerHTML = '<header><span title="Nome diferente na tela">Nome diferente na tela</span></header>'; document.body.append(main);
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-transcribe').click();
+  for (let i = 0; i < 50 && app.find('#wat-count-done').textContent !== '1'; i++) await app.flush();
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.match(app.files[0].filename, /\.pdf$/);
+  assert.equal(app.pdfDefinitions.length, 1);
+  const definition = app.pdfDefinitions[0];
+  const source = JSON.stringify(definition);
+  assert.match(source, /Legenda da foto/);
+  assert.match(source, /Transcricao confirmada/);
+  assert.match(source, /Minha resposta/);
+  assert.match(source, /Transcrição automática/);
+  assert.equal((source.match(/"image":/g) || []).length, 2, 'Avatar e foto estao embutidos');
+  assert.ok(app.canvasDraws.includes('https://pps.whatsapp.net/avatar.jpg'));
+  const bubbles = definition.content.filter(node => node.table?.headerRows === 1);
+  assert.deepEqual(Array.from(bubbles[0].margin), [0, 0, 80, 10]);
+  assert.deepEqual(Array.from(bubbles.at(-1).margin), [80, 0, 0, 10]);
+  assert.equal(app.pdfAssetCalls.filter(call => call.kind === 'avatar').length, 1);
+  assert.equal(app.downloadIds.filter(id => id === photo.id).length, 1);
+  assert.match(app.find('#wat-export-status').textContent, /Avatar incluído.*1 imagem/);
+});
+
+test('PDF continua com legenda e mensagens quando uma imagem esta indisponivel', async t => {
+  const photo = { id: 'false_123@c.us_photo', type: 'image', t: 100, caption: 'Legenda preservada' };
+  const app = install(t, { simulatePdfImages: true, pdfMessages: new Map([[photo.id, photo]]),
+    pdfMedia: new Map([[photo.id, new Error('Midia apagada')]]), messageBatches: [[photo]] });
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-photo').checked = false;
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.match(JSON.stringify(app.pdfDefinitions[0]), /Imagem indisponível no WhatsApp/);
+  assert.match(JSON.stringify(app.pdfDefinitions[0]), /Legenda preservada/);
+  assert.equal(app.pdfAssetCalls.some(call => call.kind === 'avatar'), false);
+  assert.match(app.find('#wat-export-status').textContent, /1 mídia.*indisponível/);
+});
+
+test('PDF inclui figurinha e previa de video sem baixar o video inteiro', async t => {
+  const png = 'iVBORw0KGgoAAAANSUhEUgAAAAEAAAABCAYAAAAfFcSJAAAADUlEQVQIHWP4z8DwHwAFgAI/ScLbtAAAAABJRU5ErkJggg==';
+  const sticker = { id: 'false_123@c.us_sticker', type: 'sticker', t: 100 };
+  const video = { id: 'true_123@c.us_video', type: 'video', t: 101, thumbnail: png, caption: 'Legenda do video' };
+  const app = install(t, { simulatePdfImages: true, messageBatches: [[sticker, video]],
+    pdfMessages: new Map([[sticker.id, sticker], [video.id, video]]), pdfMedia: new Map([[sticker.id, { base64: png, type: 'image/png' }]]) });
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-photo').checked = false;
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.files.length, 1);
+  const definition = JSON.stringify(app.pdfDefinitions[0]);
+  assert.match(definition, /Vídeo · prévia estática/);
+  assert.match(definition, /Legenda do video/);
+  assert.equal((definition.match(/"image":/g) || []).length, 2);
+  assert.deepEqual(app.downloadIds, [sticker.id]);
+});
+
+test('trocar de conversa durante preparo do PDF impede baixar avatar de outro contato', async t => {
+  let resolveAvatar;
+  const app = install(t, { simulatePdfImages: true, profilePhotoUrl: new Promise(resolve => { resolveAvatar = resolve; }) });
+  const document = app.find('#wat-panel').ownerDocument;
+  const main = document.createElement('div'); main.id = 'main';
+  main.innerHTML = '<header><span title="Cliente">Cliente</span></header>'; document.body.append(main);
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-pdf').click(); await app.flush();
+  main.querySelector('span').setAttribute('title', 'Outro contato');
+  resolveAvatar('https://pps.whatsapp.net/avatar.jpg');
+  for (let i = 0; i < 10; i++) await app.flush();
+  assert.equal(app.files.length, 0);
+  assert.equal(app.pdfDefinitions.length, 0);
+});
+
+test('somente PDF prepara midias; TXT e HTML continuam em texto', async t => {
+  const app = install(t, { messageBatches: [[{ id: 'false_123@c.us_photo', type: 'image', t: 100, caption: 'Legenda' }]] });
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-txt').click(); await app.flush();
+  app.find('#wat-export-html').click(); await app.flush();
+  assert.equal(app.files.length, 2);
+  assert.equal(app.pdfAssetCalls.length, 0);
+  assert.equal(app.downloads(), 0);
+  assert.match(await app.fileText(), /\[Imagem\] Legenda/);
+});
+
+test('avatar bloqueado por CORS usa download da extensao antes de entrar no PDF', async t => {
+  const url = 'https://pps.whatsapp.net/avatar.jpg';
+  const app = install(t, { simulatePdfImages: true, profilePhotoUrl: url, imageLoadErrors: new Set([url]),
+    remoteImageResponse: { status: 200, response: new Uint8Array([1, 2, 3]).buffer, responseHeaders: 'Content-Type: image/png' },
+    messageBatches: [[{ id: 'false_123@c.us_text', type: 'chat', t: 100, body: 'Oi' }]] });
+  app.find('#wat-export-toggle').click(); await app.flush();
+  app.find('#wat-export-pdf').click();
+  for (let i = 0; i < 50 && !app.files.length; i++) await app.flush();
+  assert.equal(app.files.length, 1);
+  assert.ok(app.canvasDraws.some(source => source === 'data:image/png;base64,AQID'));
+  assert.match(app.find('#wat-export-status').textContent, /Avatar incluído/);
 });
 
 test('copiar carrega o primeiro lote e identifica audios ainda sem transcricao', async t => {
