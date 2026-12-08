@@ -142,6 +142,10 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       });
     },
     progress,
+    startTxt(period = 'all') {
+      page.document.querySelector('#wat-quick-export').click();
+      page.document.querySelector(`#wat-txt-period-options button[data-period="${period}"]`).click();
+    },
     async flush() { await new Promise(resolve => setImmediate(resolve)); },
     fire(ms) {
       for (const [id, timer] of [...timers]) {
@@ -378,6 +382,57 @@ test('atalho do cabecalho copia sem abrir painel e mantem a copia no painel', as
   assert.equal(app.calls(), 1, 'Os dois botoes compartilham o historico carregado');
 });
 
+test('atalho TXT pede periodo e cancelar nao busca nem baixa mensagens', async t => {
+  const app = install(t);
+  app.find('#wat-quick-export').click();
+  assert.equal(app.find('#wat-txt-period').hidden, false);
+  assert.deepEqual([...app.find('#wat-txt-period-options').querySelectorAll('button')].map(el => el.textContent), ['Hoje', '3 dias', '7 dias', '30 dias', 'Tudo']);
+  await app.flush();
+  assert.equal(app.calls(), 0);
+  assert.equal(app.files.length, 0);
+  app.find('#wat-txt-period-close').click();
+  assert.equal(app.find('#wat-txt-period').hidden, true);
+  assert.equal(app.find('#wat-panel').ownerDocument.activeElement.id, 'wat-quick-export');
+  assert.equal(app.calls(), 0);
+});
+
+for (const days of [1, 3, 7, 30]) {
+  test(`TXT de ${days} dia(s) filtra cache e transcreve somente audios do periodo`, async t => {
+    const start = new Date();
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (days - 1));
+    const since = start.getTime() / 1000;
+    const app = install(t, { messageBatches: [[
+      { id: 'false_123@c.us_out', type: 'ptt', t: since - 1, duration: 12 },
+      { id: 'false_123@c.us_in', type: 'ptt', t: since, duration: 12 },
+      { id: 'false_123@c.us_text', type: 'chat', t: Math.floor(Date.now() / 1000), body: 'Texto do periodo' },
+      { id: 'false_123@c.us_future', type: 'chat', t: Math.floor(Date.now() / 1000) + 86400, body: 'Fora do periodo futuro' },
+    ]] });
+    app.find('#wat-export-toggle').click(); await app.flush();
+    app.startTxt(String(days));
+    for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
+    await app.flush();
+    assert.equal(app.files.length, 1);
+    assert.equal(app.uploads(), 1, 'Audio anterior ao limite nao e transcrito');
+    assert.equal(app.calls(), 2, 'Interrompe a busca ao atingir mensagens anteriores ao periodo');
+    const content = await app.fileText();
+    assert.match(content, /2 mensagens \| 1 áudios \| 1 transcritos/);
+    assert.match(content, /Texto do periodo/);
+    assert.ok(!content.includes('Fora do periodo futuro'));
+    assert.ok(!content.includes('Sem transcrição disponível'));
+    assert.ok(!app.find('#wat-quick-export-status').textContent.includes('incompleta'));
+  });
+}
+
+test('TXT sem mensagens no periodo nao exporta mensagens antigas do cache', async t => {
+  const app = install(t);
+  app.startTxt('1');
+  for (let i = 0; i < 10; i++) { await app.flush(); app.fire(250); }
+  assert.equal(app.files.length, 0);
+  assert.equal(app.uploads(), 0);
+  assert.match(app.find('#wat-quick-export-status').textContent, /Nenhuma mensagem no período/);
+});
+
 test('atalho TXT busca ate o fim, transcreve os audios e baixa um unico arquivo', async t => {
   const app = install(t, { messageBatches: [
     [{ id: 'false_123@c.us_recent', type: 'ptt', t: 300, duration: 12 }],
@@ -386,10 +441,10 @@ test('atalho TXT busca ate o fim, transcreve os audios e baixa um unico arquivo'
     [{ id: 'false_123@c.us_old', type: 'chat', t: 100, body: 'Texto antigo' }],
   ] });
   const button = app.find('#wat-quick-export');
-  button.click(); button.click(); // Cancelar antes da busca terminar não baixa arquivos.
+  app.startTxt(); button.click(); // Cancelar antes da busca terminar não baixa arquivos.
   await app.flush();
   assert.equal(app.files.length, 0);
-  button.click();
+  app.startTxt();
   for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
   await app.flush();
   assert.equal(app.calls(), 3);
@@ -409,10 +464,10 @@ test('novo TXT atualiza mensagens recentes e reaproveita transcricoes concluidas
   const old = { id: 'false_123@c.us_audio', type: 'ptt', t: 100, duration: 12 };
   const app = install(t, { messageBatches: [[old], [old],
     [{ id: 'false_123@c.us_new', type: 'chat', t: 200, body: 'Mensagem nova' }], [old], [old]] });
-  app.find('#wat-quick-export').click();
+  app.startTxt();
   for (let i = 0; i < 100 && app.files.length < 1; i++) { await app.flush(); app.fire(250); }
   await app.flush();
-  app.find('#wat-quick-export').click();
+  app.startTxt();
   for (let i = 0; i < 100 && app.files.length < 2; i++) { await app.flush(); app.fire(250); }
   await app.flush();
   assert.equal(app.files.length, 2);
@@ -424,7 +479,7 @@ test('novo TXT atualiza mensagens recentes e reaproveita transcricoes concluidas
 
 test('atalho TXT preserva mensagens e identifica audio que nao conseguiu transcrever', async t => {
   const app = install(t, { transcriptionFailure: true });
-  app.find('#wat-quick-export').click();
+  app.startTxt();
   for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
   await app.flush();
   assert.equal(app.files.length, 1);
@@ -438,7 +493,7 @@ test('atalho TXT baixa trecho preservado se falhar a busca de mensagens mais ant
     [{ id: 'false_123@c.us_text', type: 'chat', t: 100, body: 'Trecho preservado' }],
     new Error('Historico indisponivel'),
   ] });
-  app.find('#wat-quick-export').click();
+  app.startTxt();
   for (let i = 0; i < 100 && !app.files.length; i++) { await app.flush(); app.fire(250); }
   await app.flush();
   assert.equal(app.files.length, 1);
@@ -449,7 +504,7 @@ test('atalho TXT baixa trecho preservado se falhar a busca de mensagens mais ant
 test('atalho TXT permite cancelar uma busca travada sem baixar arquivo', async t => {
   const app = install(t, { stuckHistory: true });
   const button = app.find('#wat-quick-export');
-  button.click(); await app.flush();
+  app.startTxt(); await app.flush();
   assert.equal(button.textContent, '■');
   button.click(); await app.flush();
   assert.equal(button.textContent, 'TXT');
@@ -466,7 +521,7 @@ test('trocar de conversa durante TXT automatico cancela o download', async t => 
   main.id = 'main';
   main.innerHTML = '<header><span title="Cliente" dir="auto">Cliente</span></header>';
   document.body.append(main);
-  app.find('#wat-quick-export').click(); await app.flush();
+  app.startTxt(); await app.flush();
   main.querySelector('span').setAttribute('title', 'Outro contato');
   app.fire(250); await app.flush();
   assert.equal(app.files.length, 0);

@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.7.4
+// @version      0.7.5
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
@@ -18,7 +18,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.7.4";
+  const UI_VERSION = "0.7.5";
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -410,6 +410,12 @@
       .wat-modal-layer { position: fixed; inset: 0; z-index: 2147483647; display: grid; place-items: center; padding: 20px; background: rgba(0, 0, 0, .38); color: #222; font: 12px/1.5 Arial, sans-serif; }
       .wat-modal-layer, .wat-modal-layer * { box-sizing: border-box; }
       .wat-modal-card { width: min(560px, calc(100vw - 40px)); max-height: calc(100vh - 40px); max-height: calc(100dvh - 40px); overflow-y: auto; border: 1px solid #bbb; border-radius: 12px; box-shadow: 0 12px 48px rgba(0,0,0,.3); }
+      #wat-txt-period { padding: 20px; background: #fff; }
+      #wat-txt-period h2 { margin: 0; font-size: 17px; }
+      #wat-txt-period-top { display: flex; justify-content: space-between; align-items: center; gap: 12px; }
+      #wat-txt-period-options { display: flex; flex-wrap: wrap; gap: 8px; }
+      #wat-txt-period button { padding: 9px 14px; border: 1px solid #bbb; border-radius: 7px; background: white; color: #124b3c; font: inherit; cursor: pointer; }
+      #wat-txt-period-options button:hover { background: #e8f3ed; border-color: #198754; }
       .wat-modal-layer button:focus-visible, .wat-modal-layer select:focus-visible { outline: 2px solid #198754; outline-offset: 2px; }
       #wat-settings { min-height: 0; padding: 18px; background: #fafafa; }
       #wat-settings h2 { margin: 0; font-size: 16px; }
@@ -630,7 +636,7 @@
             <button id="wat-reset-position" type="button" title="Voltar à posição original" aria-label="Voltar à posição original">↺</button>
             <button id="wat-export-toggle" type="button" title="Exportar conversa" aria-label="Exportar conversa" aria-haspopup="dialog" aria-controls="wat-export" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button>
             <button id="wat-copy-conversation" type="button" title="Copiar conversa inteira e transcrições carregadas" aria-label="Copiar conversa inteira"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg></button>
-            <button id="wat-quick-export" type="button" title="Baixar TXT completo: buscar mensagens antigas e transcrever áudios" aria-label="Baixar TXT completo">TXT</button>
+            <button id="wat-quick-export" type="button" title="Exportar TXT: escolher período" aria-label="Exportar TXT por período" aria-haspopup="dialog" aria-controls="wat-txt-period" aria-expanded="false">TXT</button>
             <button id="wat-settings-toggle" type="button" title="Configurações" aria-label="Abrir configurações" aria-haspopup="dialog" aria-controls="wat-settings" aria-expanded="false">⚙</button>
             <button id="wat-toggle" type="button" title="Minimizar painel" aria-label="Minimizar painel" aria-expanded="true">−</button>
           </div>
@@ -638,6 +644,14 @@
         <div id="wat-copy-status" role="status" aria-live="polite" hidden></div>
         <div id="wat-quick-export-status" role="status" aria-live="polite" hidden></div>
       </div>
+      <section id="wat-txt-period" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-txt-period-heading">
+        <div id="wat-txt-period-top"><h2 id="wat-txt-period-heading">Qual período exportar em TXT?</h2><button id="wat-txt-period-close" type="button">Cancelar</button></div>
+        <p>Escolha o período para buscar mensagens, transcrever os áudios pendentes e baixar o arquivo.</p>
+        <div id="wat-txt-period-options">
+          <button type="button" data-period="1">Hoje</button><button type="button" data-period="3">3 dias</button><button type="button" data-period="7">7 dias</button><button type="button" data-period="30">30 dias</button><button type="button" data-period="all">Tudo</button>
+        </div>
+        <p>Os dias incluem hoje, desde meia-noite no horário deste computador até o momento da escolha. “Tudo” busca o máximo disponível da conversa aberta.</p>
+      </section>
       <section id="wat-settings" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-settings-heading">
         <div id="wat-settings-top"><h2 id="wat-settings-heading">Configurações</h2><button id="wat-settings-close" type="button" aria-label="Fechar configurações">Fechar</button></div>
         <form id="wat-settings-form">
@@ -763,10 +777,17 @@
     panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
     panel.querySelector("#wat-export-copy").addEventListener("click", () => void exportConversation("clipboard"));
     panel.querySelector("#wat-copy-conversation").addEventListener("click", () => void exportConversation("clipboard", panel.querySelector("#wat-copy-status")));
-    panel.querySelector("#wat-quick-export").addEventListener("click", () => {
-      if (quickExport) quickExport.cancel();
-      else void quickExportTxt();
-    });
+    panel.querySelector("#wat-quick-export").addEventListener("click", (event) => {
+      if (!quickExport) return;
+      event.stopImmediatePropagation();
+      quickExport.cancel();
+    }, true);
+    for (const button of panel.querySelectorAll("#wat-txt-period-options button")) {
+      button.addEventListener("click", () => {
+        document.querySelector("#wat-txt-period-close").click();
+        void quickExportTxt(button.dataset.period);
+      });
+    }
     panel.querySelector("#wat-export-transcribe").addEventListener("click", () => queueExportAudios(false));
     panel.querySelector("#wat-export-retranscribe").addEventListener("click", () => queueExportAudios(true));
     panel.querySelector("#wat-history-select-all").addEventListener("change", (event) => {
@@ -838,6 +859,7 @@
       log("UI", "Não foi possível configurar o arraste do painel.", error.message);
     }
     setupCenteredDialog(panel, "wat-settings", "wat-settings-toggle", "wat-settings-close", () => void loadSettings());
+    setupCenteredDialog(panel, "wat-txt-period", "wat-quick-export", "wat-txt-period-close");
     setupCenteredDialog(panel, "wat-export", "wat-export-toggle", "wat-export-close", () => {
       syncActiveChat();
       if (!conversationMessages.size && !conversationLoading) void loadConversation(false);
@@ -1127,7 +1149,7 @@
     else pending.resolve(result);
   }
 
-  async function loadConversation(maximum) {
+  async function loadConversation(maximum, since = null) {
     syncActiveChat();
     const epoch = chatEpoch;
     if (conversationLoading || conversationPage?.hasMore === false) return;
@@ -1153,6 +1175,10 @@
         updateConversationControls();
         status.textContent = `${result.chatName}: ${conversationMessages.size} mensagem(ns) carregada(s).`;
         if (quickExport?.phase === "history") quickExport.status.textContent = `Buscando o máximo de mensagens… ${conversationMessages.size} carregada(s). Clique em ■ para cancelar.`;
+        if (since !== null && result.messages.some((m) => Number(m.timestamp) > 0 && Number(m.timestamp) < since)) {
+          if (quickExport) quickExport.rangeReached = true;
+          break;
+        }
         if (!maximum || !result.hasMore || conversationStop) break;
         await new Promise((resolve) => setTimeout(resolve, 250));
       } while (!conversationStop && epoch === chatEpoch);
@@ -1308,8 +1334,8 @@
   function escapeExportHtml(value) {
     return String(value ?? "").replace(/[&<>"']/g, (char) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" })[char]);
   }
-  function buildConversationExport(rich) {
-    const messages = [...conversationMessages.values()].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
+  function buildConversationExport(rich, selectedMessages) {
+    const messages = [...(selectedMessages || conversationMessages.values())].sort((a, b) => (a.timestamp || 0) - (b.timestamp || 0));
     const name = conversationPage.chatName || "Conversa";
     const title = `Conversa: ${name}`;
     const audios = messages.filter(isAudio);
@@ -1473,10 +1499,19 @@
     const audios = quickExport.audios;
     const busy = audios.filter((m) => queueItems.get(m.fullId)?.busy).length;
     const done = audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
-    quickExport.status.textContent = `Preparando TXT: ${conversationMessages.size} mensagem(ns), ${done}/${audios.length} áudio(s) transcrito(s), ${busy} na fila/processando. Clique em ■ para cancelar.`;
+    quickExport.status.textContent = `Preparando TXT (${quickExport.period.label}): ${quickExport.messages.length} mensagem(ns), ${done}/${audios.length} áudio(s) transcrito(s), ${busy} na fila/processando. Clique em ■ para cancelar.`;
   }
 
-  async function quickExportTxt() {
+  function txtExportPeriod(value, now = new Date()) {
+    if (value === "all") return { label: "Tudo", since: null, until: null };
+    if (!["1", "3", "7", "30"].includes(value)) throw new Error("Período inválido.");
+    const start = new Date(now);
+    start.setHours(0, 0, 0, 0);
+    start.setDate(start.getDate() - (Number(value) - 1));
+    return { label: value === "1" ? "Hoje" : `${value} dias`, since: start.getTime() / 1000, until: Math.floor(now.getTime() / 1000) };
+  }
+
+  async function quickExportTxt(value) {
     if (quickExport || exportBusy) return;
     syncActiveChat();
     const status = document.querySelector("#wat-quick-export-status");
@@ -1490,7 +1525,7 @@
     let cancelWait;
     const cancelled = new Promise((resolve) => { cancelWait = resolve; });
     const operation = {
-      phase: "history", status, audios: [], cancelled: false,
+      phase: "history", status, audios: [], messages: [], period: txtExportPeriod(value), rangeReached: false, cancelled: false,
       cancel() {
         operation.cancelled = true;
         conversationStop = true;
@@ -1504,17 +1539,18 @@
     button.title = "Cancelar TXT automático";
     button.setAttribute("aria-label", "Cancelar TXT automático");
     updateConversationControls();
-    status.textContent = "Buscando o máximo de mensagens da conversa aberta… Clique em ■ para cancelar.";
+    status.textContent = `Buscando mensagens (${operation.period.label}) da conversa aberta… Clique em ■ para cancelar.`;
     try {
       // Recomeça nas mais recentes, preservando mensagens e transcrições já obtidas.
       conversationPage = null;
       conversationCursors.clear();
-      await Promise.race([loadConversation(true), cancelled]);
+      await Promise.race([loadConversation(true, operation.period.since), cancelled]);
       if (!stillCurrent()) return;
-      if (!conversationMessages.size) throw new Error(document.querySelector("#wat-export-status").textContent || "Nenhuma mensagem disponível.");
-      const incomplete = conversationPage?.hasMore !== false;
+      operation.messages = [...conversationMessages.values()].filter((m) => operation.period.since === null || (Number(m.timestamp) >= operation.period.since && Number(m.timestamp) <= operation.period.until));
+      if (!operation.messages.length) throw new Error(conversationMessages.size ? "Nenhuma mensagem no período escolhido." : document.querySelector("#wat-export-status").textContent || "Nenhuma mensagem disponível.");
+      const incomplete = !operation.rangeReached && conversationPage?.hasMore !== false;
       operation.phase = "transcribing";
-      operation.audios = exportAudios();
+      operation.audios = operation.messages.filter(isAudio);
       for (const message of operation.audios) {
         if (typeof queueItems.get(message.fullId)?.transcription !== "string") enqueueAudio(message, true);
       }
@@ -1524,21 +1560,21 @@
       await Promise.race([Promise.all(pending), cancelled]);
       if (!stillCurrent()) return;
       const done = operation.audios.filter((m) => typeof queueItems.get(m.fullId)?.transcription === "string").length;
-      const count = conversationMessages.size;
-      const downloaded = await exportConversation("txt", status);
-      if (downloaded && stillCurrent()) status.textContent = `TXT baixado: ${count} mensagem(ns), ${done}/${operation.audios.length} áudio(s) transcrito(s).${incomplete ? " Busca interrompida ou incompleta; foi salvo o trecho disponível." : " Histórico máximo disponibilizado pelo WhatsApp Web."}${done < operation.audios.length ? " Áudios que falharam estão identificados no arquivo; tente novamente para completá-los." : ""}`;
+      const count = operation.messages.length;
+      const downloaded = await exportConversation("txt", status, operation.messages);
+      if (downloaded && stillCurrent()) status.textContent = `TXT baixado (${operation.period.label}): ${count} mensagem(ns), ${done}/${operation.audios.length} áudio(s) transcrito(s).${incomplete ? " Busca interrompida ou incompleta; foi salvo o trecho disponível." : " Período consultado no histórico disponibilizado pelo WhatsApp Web."}${done < operation.audios.length ? " Áudios que falharam estão identificados no arquivo; tente novamente para completá-los." : ""}`;
     } catch (error) {
       if (stillCurrent()) status.textContent = `Não foi possível preparar o TXT: ${error.message}`;
     } finally {
       if (quickExport === operation) quickExport = null;
       button.textContent = "TXT";
-      button.title = "Baixar TXT completo: buscar mensagens antigas e transcrever áudios";
-      button.setAttribute("aria-label", "Baixar TXT completo");
+      button.title = "Exportar TXT: escolher período";
+      button.setAttribute("aria-label", "Exportar TXT por período");
       updateConversationControls();
     }
   }
 
-  async function exportConversation(format, feedback) {
+  async function exportConversation(format, feedback, selectedMessages) {
     if (quickExport && feedback !== quickExport.status) return false;
     if (exportBusy) return;
     syncActiveChat();
@@ -1574,7 +1610,7 @@
         if (epoch !== chatEpoch || syncActiveChat()) throw new Error("Conversa alterada. Exporte novamente.");
         downloadBlob(blob, filename);
       } else {
-        const content = buildConversationExport(format === "html");
+        const content = buildConversationExport(format === "html", selectedMessages);
         downloadBlob(new Blob(["\uFEFF", content.replace(/\r?\n/g, "\r\n")], { type: format === "html" ? "text/html;charset=utf-8" : "text/plain;charset=utf-8" }), filename);
       }
       status.textContent = `Arquivo ${format.toUpperCase()} gerado. ${format === "pdf" ? (photo ? "Foto incluída." : "Foto não disponível ou desativada.") : ""}`;

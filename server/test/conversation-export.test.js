@@ -34,6 +34,19 @@ function exportContext(t) {
   return { context, elements, run: code => vm.runInContext(code, context) };
 }
 
+test('periodos do TXT usam dias de calendario incluindo hoje no fuso local', t => {
+  const { run } = exportContext(t);
+  for (const days of [1, 3, 7, 30]) {
+    const result = run(`txtExportPeriod('${days}', new Date(2026, 0, 2, 15, 30, 45))`);
+    const start = new Date(2026, 0, 2);
+    start.setDate(start.getDate() - (days - 1));
+    assert.equal(result.since, start.getTime() / 1000);
+    assert.equal(result.until, new Date(2026, 0, 2, 15, 30, 45).getTime() / 1000);
+  }
+  assert.equal(run("txtExportPeriod('all').since"), null);
+  assert.throws(() => run("txtExportPeriod('2')"), /inválido/);
+});
+
 test('exporta em ordem cronologica com nomes, datas, multiline e transcricoes; HTML escapa conteudo', t => {
   const { run } = exportContext(t);
   run(`
