@@ -29,6 +29,7 @@ function exportContext(t) {
     let conversationPage = null, conversationLoading = false, conversationStop = false, conversationRequest = null;
     let conversationPhoto = '', activeChatKey = '', chatEpoch = 0, exportBusy = false, quickExport = null;
     const UI_VERSION = 'test';
+    const includeOwnAudios = false;
     ${ui.slice(ui.indexOf('  function updateConversationControls()'), ui.indexOf('  function createQueueItem('))}
   `, context);
   return { context, elements, run: code => vm.runInContext(code, context) };

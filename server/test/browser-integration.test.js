@@ -7,7 +7,7 @@ import { JSDOM } from 'jsdom';
 const ui = readFileSync(new URL('../../browser/whatsapp-transcriber.user.js', import.meta.url), 'utf8');
 const bridge = readFileSync(new URL('../../browser/whatsapp-transcriber-wa-bridge.user.js', import.meta.url), 'utf8');
 
-function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null, transcriptionFailure = false } = {}) {
+function install(t, { includeBridge = true, stuckHistory = false, failDragging = false, settingsMissing = false, settingsConflict = false, backendOffline = false, workerStatus = 'stopped', clipboardError = false, messageBatches = null, transcriptionFailure = false, preferences = new Map(), transcriptionText = 'Transcricao confirmada' } = {}) {
   const dom = new JSDOM('<!doctype html><html><head></head><body></body></html>', {
     url: 'https://web.whatsapp.com/', runScripts: 'outside-only', pretendToBeVisual: true,
   });
@@ -15,6 +15,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
   const timers = new Map();
   const errors = [];
   const progress = [];
+  const messageListeners = new Map();
   let sequence = 0, calls = 0, downloads = 0, uploads = 0;
   let configuration = { model: 'small', language: 'pt' };
   const saves = [];
@@ -50,7 +51,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     page.dispatchEvent(new page.MessageEvent('message', { data, source: page, origin: page.location.origin }));
   });
   page.WPP = {
-    version: 'test', loader: { onReady(callback) { callback(); } }, on() {},
+    version: 'test', loader: { onReady(callback) { callback(); } }, on(name, callback) { messageListeners.set(name, callback); },
     contact: { get: async () => ({ name: 'Cliente' }) },
     chat: {
       async downloadMedia() {
@@ -84,6 +85,9 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     console: page.console, crypto: page.crypto, Blob: page.Blob, URL: page.URL,
     FormData: page.FormData, setTimeout: setTimer, clearTimeout: clearTimer,
     setInterval() {}, clearInterval() {}, atob: page.atob.bind(page),
+    MutationObserver: page.MutationObserver,
+    GM_getValue(key, fallback) { return preferences.has(key) ? preferences.get(key) : fallback; },
+    GM_setValue(key, value) { preferences.set(key, value); },
     GM_setClipboard(text, type) {
       if (clipboardError) throw new Error('Acesso à área de transferência negado');
       copies.push({ text, type });
@@ -114,7 +118,7 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
       assert.equal(audio.size, 14);
       assert.equal(audio.type, 'audio/ogg');
       if (transcriptionFailure) { options.onload({ status: 500, response: { success: false, error: 'Falha no áudio de teste' } }); return; }
-      options.onload({ status: 200, response: { success: true, text: 'Transcricao confirmada' } });
+      options.onload({ status: 200, response: { success: true, text: transcriptionText } });
     },
     ResizeObserver: class {
       constructor() { if (failDragging) throw new Error('Arraste indisponivel'); }
@@ -132,6 +136,8 @@ function install(t, { includeBridge = true, stuckHistory = false, failDragging =
     uploads: () => uploads,
     saves,
     copies,
+    preferences,
+    emitMessage(message) { return messageListeners.get('chat.new_message')(message); },
     files,
     async fileText(index = 0) {
       return new Promise((resolve, reject) => {
@@ -163,7 +169,7 @@ test('buscas recebem respostas entre contextos isolados sem duplicar consultas',
   await app.flush();
   assert.equal(app.find('#wat-history-list').querySelectorAll('input').length, 1);
   assert.equal(app.find('#wat-history-search').disabled, false);
-  assert.match(app.find('#wat-wa-status').textContent, /ponte pronta \(0\.4\.2\)/);
+  assert.match(app.find('#wat-wa-status').textContent, /ponte pronta \(0\.4\.3\)/);
   app.find('#wat-export-load').click();
   await app.flush();
   assert.match(app.find('#wat-export-status').textContent, /2 mensagem/);
@@ -173,7 +179,7 @@ test('buscas recebem respostas entre contextos isolados sem duplicar consultas',
 
 test('engrenagem centraliza configuracoes, status e versoes e salva modelo e idioma', async t => {
   const app = install(t);
-  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 6);
+  assert.equal(app.find('#wat-actions').querySelectorAll('button').length, 7);
   app.find('#wat-settings-toggle').click();
   await app.flush();
   assert.equal(app.find('#wat-settings').hidden, false);
@@ -199,7 +205,7 @@ test('cabecalho mostra exportacao apos reposicionar e status completo no indicad
   const app = install(t);
   await app.flush();
   const buttons = [...app.find('#wat-actions').querySelectorAll('button')].map(button => button.id);
-  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-copy-conversation', 'wat-quick-export', 'wat-settings-toggle', 'wat-toggle']);
+  assert.deepEqual(buttons, ['wat-reset-position', 'wat-export-toggle', 'wat-copy-conversation', 'wat-quick-export', 'wat-own-audios', 'wat-settings-toggle', 'wat-toggle']);
   assert.ok(app.find('#wat-export-toggle svg'));
   assert.equal(app.find('#wat-export-toggle').getAttribute('aria-label'), 'Exportar conversa');
   assert.equal(app.find('#wat-summary'), null);
@@ -527,6 +533,87 @@ test('trocar de conversa durante TXT automatico cancela o download', async t => 
   assert.equal(app.files.length, 0);
   assert.equal(app.find('#wat-quick-export').textContent, 'TXT');
   assert.match(app.find('#wat-quick-export-status').textContent, /cancelado/);
+});
+
+test('transcricao aparece sob o audio correto e acompanha remontagem e reciclagem do DOM', async t => {
+  const app = install(t, { transcriptionText: 'Olá <img src=x onerror=alert(1)>' });
+  const document = app.find('#wat-panel').ownerDocument;
+  const main = document.createElement('div'); main.id = 'main';
+  main.innerHTML = '<div data-id="false_123@c.us_audio"><div data-testid="msg-container"><div class="audio-player">Áudio</div></div></div><div data-id="false_outra@c.us_audio">Outro contato</div>';
+  document.body.append(main);
+  await app.emitMessage({ id: 'false_123@c.us_audio', type: 'ptt', t: 100, duration: 12 });
+  for (let i = 0; i < 50 && !main.querySelector('.wat-inline-transcription')?.textContent.includes('Olá'); i++) await app.flush();
+  let row = main.querySelector('[data-id="false_123@c.us_audio"]');
+  const note = row.querySelector('.wat-inline-transcription');
+  assert.ok(note);
+  assert.equal(note.previousElementSibling.className, 'audio-player');
+  assert.match(note.textContent, /Olá <img/);
+  assert.equal(note.querySelector('img'), null, 'Texto nao vira HTML executavel');
+  assert.equal(main.querySelector('[data-id="false_outra@c.us_audio"] .wat-inline-transcription'), null);
+  row.remove();
+  row = document.createElement('div'); row.dataset.id = 'false_123@c.us_audio';
+  row.innerHTML = '<div data-testid="msg-container">Áudio remontado</div>'; main.append(row);
+  await app.flush();
+  assert.match(row.querySelector('.wat-inline-transcription').textContent, /Olá/);
+  row.append(document.createElement('span')); await app.flush();
+  assert.equal(row.querySelectorAll('.wat-inline-transcription').length, 1);
+  row.dataset.id = 'false_outra@c.us_audio'; await app.flush();
+  assert.equal(row.querySelector('.wat-inline-transcription'), null, 'Linha reciclada nao exibe transcricao do contato anterior');
+  assert.equal(app.uploads(), 1, 'Remontar a conversa nao repete a transcricao');
+});
+
+test('atalho Eu habilita os proprios audios e salva a preferencia entre sessoes', async t => {
+  const preferences = new Map();
+  const app = install(t, { preferences });
+  const button = app.find('#wat-own-audios');
+  assert.equal(button.getAttribute('aria-pressed'), 'false');
+  const document = app.find('#wat-panel').ownerDocument;
+  const main = document.createElement('div'); main.id = 'main';
+  main.innerHTML = '<div class="message-out" data-id="true_123@c.us_mine">Meu áudio</div><div class="message-in" data-id="false_123@c.us_received">Áudio do cliente</div>';
+  document.body.append(main);
+  const mine = { id: 'true_123@c.us_mine', type: 'ptt', t: 100, duration: 12 };
+  await app.emitMessage(mine); await app.flush();
+  assert.equal(app.uploads(), 0);
+  button.click();
+  assert.equal(button.getAttribute('aria-pressed'), 'true');
+  assert.equal(preferences.get('transcribe-own-audios'), true);
+  await app.emitMessage(mine);
+  for (let i = 0; i < 50 && !app.find('.wat-inline-transcription')?.textContent.includes('Transcricao confirmada'); i++) await app.flush();
+  assert.equal(app.uploads(), 1);
+  assert.match(main.querySelector('.message-out .wat-inline-transcription').textContent, /Transcricao confirmada/);
+  assert.match(app.find('#wat-list .wat-contact').textContent, /Você/);
+  const restored = install(t, { preferences });
+  assert.equal(restored.find('#wat-own-audios').getAttribute('aria-pressed'), 'true');
+  button.click();
+  await app.emitMessage({ id: 'true_123@c.us_other', fromMe: true, type: 'ptt', t: 101, duration: 12 });
+  await app.emitMessage({ id: 'false_123@c.us_received', type: 'ptt', t: 102, duration: 12 });
+  for (let i = 0; i < 50 && !main.querySelector('.message-in .wat-inline-transcription')?.textContent.includes('Transcricao confirmada'); i++) await app.flush();
+  assert.equal(app.uploads(), 2, 'Desativar Eu preserva a transcricao dos recebidos');
+  assert.match(main.querySelector('.message-in .wat-inline-transcription').textContent, /Transcricao confirmada/);
+});
+
+test('preferencia dos proprios audios controla historico e TXT automatico', async t => {
+  const app = install(t, { messageBatches: [[
+    { id: 'true_123@c.us_mine', type: 'ptt', t: 100, duration: 12 },
+    { id: 'false_123@c.us_received', type: 'ptt', t: 101, duration: 12 },
+  ]] });
+  app.find('#wat-history-search').click(); await app.flush();
+  let choices = app.find('#wat-history-list').querySelectorAll('input');
+  assert.equal(choices.length, 2);
+  assert.equal(choices[0].disabled, true);
+  assert.equal(choices[1].disabled, false);
+  app.startTxt();
+  for (let i = 0; i < 100 && app.files.length < 1; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.uploads(), 1);
+  assert.match(await app.fileText(), /2 mensagens \| 2 áudios \| 1 transcritos/);
+  app.find('#wat-own-audios').click();
+  assert.equal(choices[0].disabled, false);
+  app.startTxt();
+  for (let i = 0; i < 100 && app.files.length < 2; i++) { await app.flush(); app.fire(250); }
+  await app.flush();
+  assert.equal(app.uploads(), 2);
+  assert.match(await app.fileText(1), /2 mensagens \| 2 áudios \| 2 transcritos/);
 });
 
 test('copiar carrega o primeiro lote e identifica audios ainda sem transcricao', async t => {

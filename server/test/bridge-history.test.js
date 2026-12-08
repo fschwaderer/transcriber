@@ -25,6 +25,21 @@ function setup({ chatId = '123@c.us', messages, contact = async () => ({ name: '
   return { sent, timers, request: action => handler({ source: window, data: { source: 'wat-ui', action, requestId: action } }) };
 }
 
+test('historico de audios inclui os enviados e identifica o remetente como Voce', async () => {
+  const fixture = setup({ messages: [
+    { id: 'true_123@c.us_string', type: 'ptt', t: 100 },
+    { id: { remote: { toString: () => '123@c.us' }, id: 'object', fromMe: true }, type: 'audio', t: 101 },
+  ], contact: async () => { throw new Error('Nao deve consultar contato para mensagens proprias'); } });
+  await fixture.request('history');
+  const result = fixture.sent.find(message => message.action === 'history-result');
+  assert.equal(result.audios.length, 2);
+  for (const audio of result.audios) {
+    assert.equal(audio.fromMe, true);
+    assert.equal(audio.contactName, 'Você');
+    assert.ok(audio.fullId.startsWith('true_123@c.us_'));
+  }
+});
+
 for (const action of ['history', 'conversation-history']) {
   test(`${action}: aceita IDs com toString e ignora propriedades minificadas que nao sao strings`, async () => {
     const fixture = setup({

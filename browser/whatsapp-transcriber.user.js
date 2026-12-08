@@ -1,12 +1,14 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.7.5
+// @version      0.8.0
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
 // @grant        GM_xmlhttpRequest
 // @grant        GM_setClipboard
+// @grant        GM_getValue
+// @grant        GM_setValue
 // @require      https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/pdfmake.min.js
 // @require      https://cdnjs.cloudflare.com/ajax/libs/pdfmake/0.2.20/vfs_fonts.js
 // @sandbox      DOM
@@ -18,7 +20,8 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.7.5";
+  const UI_VERSION = "0.8.0";
+  let includeOwnAudios = typeof GM_getValue === "function" && GM_getValue("transcribe-own-audios", false) === true;
   const DEBUG = true;
   const processedMessages = new Set();
   const transcriptionQueue = [];
@@ -206,6 +209,7 @@
       #wat-export-toggle,
       #wat-copy-conversation,
       #wat-quick-export,
+      #wat-own-audios,
       #wat-toggle,
       #wat-logs-toggle,
       #wat-reset-position {
@@ -229,6 +233,7 @@
       #wat-export-toggle,
       #wat-copy-conversation,
       #wat-quick-export,
+      #wat-own-audios,
       #wat-toggle,
       #wat-reset-position {
         width: 26px;
@@ -246,6 +251,7 @@
       #wat-export-toggle:hover,
       #wat-copy-conversation:hover,
       #wat-quick-export:hover,
+      #wat-own-audios:hover,
       #wat-toggle:hover,
       #wat-logs-toggle:hover,
       #wat-reset-position:hover {
@@ -404,6 +410,11 @@
       #wat-export-toggle, #wat-copy-conversation { display: grid; place-items: center; }
       #wat-copy-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
       #wat-quick-export { font-size: 9px; font-weight: bold; }
+      #wat-own-audios { font-size: 10px; font-weight: bold; }
+      #wat-own-audios[aria-pressed="true"] { background: #198754; border-color: #198754; color: white; }
+      #wat-own-audios-status { font: 11px/1.4 Arial, sans-serif; color: #444; }
+      .wat-inline-transcription { display: block; flex: 1 0 100%; min-width: 0; max-width: 100%; margin-top: 7px; padding: 8px 10px; border-top: 1px solid #91a99e; border-radius: 5px; background: var(--incoming-background, #f0f5f2); color: var(--message-primary, #20342d); font: 13px/1.5 Arial, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+      .wat-inline-transcription strong { display: block; margin-bottom: 4px; font-size: 11px; opacity: .8; }
       #wat-quick-export-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
       #wat-settings[hidden] { display: none; }
       .wat-modal-layer[hidden] { display: none !important; }
@@ -637,12 +648,14 @@
             <button id="wat-export-toggle" type="button" title="Exportar conversa" aria-label="Exportar conversa" aria-haspopup="dialog" aria-controls="wat-export" aria-expanded="false"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><path d="M12 3v12m-4-4 4 4 4-4M5 16v4h14v-4"/></svg></button>
             <button id="wat-copy-conversation" type="button" title="Copiar conversa inteira e transcrições carregadas" aria-label="Copiar conversa inteira"><svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true" focusable="false"><rect x="8" y="8" width="12" height="13" rx="2"/><path d="M16 8V5a2 2 0 0 0-2-2H5a2 2 0 0 0-2 2v10a2 2 0 0 0 2 2h3"/></svg></button>
             <button id="wat-quick-export" type="button" title="Exportar TXT: escolher período" aria-label="Exportar TXT por período" aria-haspopup="dialog" aria-controls="wat-txt-period" aria-expanded="false">TXT</button>
+            <button id="wat-own-audios" type="button" title="Meus áudios" aria-label="Transcrever meus áudios" aria-pressed="${includeOwnAudios}">Eu</button>
             <button id="wat-settings-toggle" type="button" title="Configurações" aria-label="Abrir configurações" aria-haspopup="dialog" aria-controls="wat-settings" aria-expanded="false">⚙</button>
             <button id="wat-toggle" type="button" title="Minimizar painel" aria-label="Minimizar painel" aria-expanded="true">−</button>
           </div>
         </div>
         <div id="wat-copy-status" role="status" aria-live="polite" hidden></div>
         <div id="wat-quick-export-status" role="status" aria-live="polite" hidden></div>
+        <div id="wat-own-audios-status" role="status" aria-live="polite" hidden></div>
       </div>
       <section id="wat-txt-period" class="wat-modal-card" hidden role="dialog" aria-modal="true" aria-labelledby="wat-txt-period-heading">
         <div id="wat-txt-period-top"><h2 id="wat-txt-period-heading">Qual período exportar em TXT?</h2><button id="wat-txt-period-close" type="button">Cancelar</button></div>
@@ -777,6 +790,26 @@
     panel.querySelector("#wat-export-pdf").addEventListener("click", () => void exportConversation("pdf"));
     panel.querySelector("#wat-export-copy").addEventListener("click", () => void exportConversation("clipboard"));
     panel.querySelector("#wat-copy-conversation").addEventListener("click", () => void exportConversation("clipboard", panel.querySelector("#wat-copy-status")));
+    const ownAudiosButton = panel.querySelector("#wat-own-audios");
+    const updateOwnAudiosButton = () => {
+      ownAudiosButton.setAttribute("aria-pressed", String(includeOwnAudios));
+      ownAudiosButton.title = `Transcrever meus áudios: ${includeOwnAudios ? "ativado" : "desativado"}. Clique para alternar.`;
+    };
+    updateOwnAudiosButton();
+    ownAudiosButton.addEventListener("click", () => {
+      const status = panel.querySelector("#wat-own-audios-status");
+      status.hidden = false;
+      try {
+        const next = !includeOwnAudios;
+        GM_setValue("transcribe-own-audios", next);
+        includeOwnAudios = next;
+        updateOwnAudiosButton();
+        updateHistorySelection();
+        status.textContent = `Transcrição dos meus áudios ${next ? "ativada" : "desativada"}. A preferência foi salva neste navegador. Áudios já na fila continuam.`;
+      } catch (error) {
+        status.textContent = `Não foi possível salvar a preferência: ${error.message}`;
+      }
+    });
     panel.querySelector("#wat-quick-export").addEventListener("click", (event) => {
       if (!quickExport) return;
       event.stopImmediatePropagation();
@@ -982,6 +1015,18 @@
   }
 
   const list = createPanel();
+  let inlineRenderScheduled = false;
+  const scheduleInlineTranscriptions = () => {
+    if (inlineRenderScheduled) return;
+    inlineRenderScheduled = true;
+    Promise.resolve().then(() => {
+      inlineRenderScheduled = false;
+      renderInlineTranscriptions();
+    });
+  };
+  const inlineObserver = new MutationObserver(scheduleInlineTranscriptions);
+  inlineObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-id"] });
+  scheduleInlineTranscriptions();
   setInterval(syncActiveChat, 350);
   log("", "Interface iniciada; aguardando a ponte WA-JS");
   const bridgeStatusTimeout = setTimeout(() => {
@@ -994,7 +1039,7 @@
     let count = 0;
     for (const { message, checkbox } of historyAudios.values()) {
       const item = queueItems.get(message.fullId);
-      checkbox.disabled = !!item?.busy;
+      checkbox.disabled = !!item?.busy || !shouldTranscribeAudio(message);
       if (checkbox.disabled) checkbox.checked = false;
       if (checkbox.checked) count++;
     }
@@ -1011,7 +1056,7 @@
 
   function enqueueAudio(message, manual = false) {
     const { fullId } = message;
-    if (!fullId) return false;
+    if (!fullId || !shouldTranscribeAudio(message)) return false;
     let item = queueItems.get(fullId);
     if (processedMessages.has(fullId)) {
       if (!manual || !item || item.busy) return false;
@@ -1201,6 +1246,10 @@
   function isAudio(message) {
     return ["ptt", "audio"].includes(message.type);
   }
+  function shouldTranscribeAudio(message) {
+    const fromMe = message.fromMe === true || String(message.fullId || "").startsWith("true_");
+    return !fromMe || includeOwnAudios;
+  }
   function exportAudios() {
     return [...conversationMessages.values()].filter(isAudio);
   }
@@ -1216,14 +1265,15 @@
       const el = document.querySelector(`#wat-count-${id}`);
       if (el) el.textContent = value;
     }
-    const pending = audios.filter((m) => !queueItems.get(m.fullId)?.busy && typeof queueItems.get(m.fullId)?.transcription !== "string").length;
+    const eligible = audios.filter(shouldTranscribeAudio);
+    const pending = eligible.filter((m) => !queueItems.get(m.fullId)?.busy && typeof queueItems.get(m.fullId)?.transcription !== "string").length;
     const a = document.querySelector("#wat-export-transcribe"),
       b = document.querySelector("#wat-export-retranscribe");
     if (!a || !b) return;
     a.disabled = !!quickExport || !pending;
-    b.disabled = !!quickExport || audios.length === busy;
+    b.disabled = !!quickExport || !eligible.some((m) => !queueItems.get(m.fullId)?.busy);
     a.textContent = `Transcrever pendentes (${pending})`;
-    b.textContent = `Retranscrever todos (${audios.length - busy})`;
+    b.textContent = `Retranscrever todos (${eligible.filter((m) => !queueItems.get(m.fullId)?.busy).length})`;
     document.querySelector("#wat-export-audio-status").textContent = `${done} transcrito(s) · ${busy} na fila/processando · ${pending} pendente(s).`;
   }
   function queueExportAudios(all) {
@@ -1550,7 +1600,7 @@
       if (!operation.messages.length) throw new Error(conversationMessages.size ? "Nenhuma mensagem no período escolhido." : document.querySelector("#wat-export-status").textContent || "Nenhuma mensagem disponível.");
       const incomplete = !operation.rangeReached && conversationPage?.hasMore !== false;
       operation.phase = "transcribing";
-      operation.audios = operation.messages.filter(isAudio);
+      operation.audios = operation.messages.filter(isAudio).filter(shouldTranscribeAudio);
       for (const message of operation.audios) {
         if (typeof queueItems.get(message.fullId)?.transcription !== "string") enqueueAudio(message, true);
       }
@@ -1627,6 +1677,37 @@
     return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
   }
 
+  function renderInlineTranscriptions() {
+    const main = document.querySelector("#main");
+    if (!main) return;
+    for (const row of main.querySelectorAll("[data-id]")) {
+      const fullId = row.getAttribute("data-id");
+      if ([...row.querySelectorAll("[data-id]")].some((child) => child.getAttribute("data-id") === fullId)) continue;
+      const notes = [...row.querySelectorAll(".wat-inline-transcription")].filter((note) => note.closest("[data-id]") === row);
+      const item = queueItems.get(fullId);
+      if (!item) {
+        for (const note of notes) note.remove();
+        continue;
+      }
+      let note = notes.shift();
+      for (const duplicate of notes) duplicate.remove();
+      if (!note) {
+        note = document.createElement("section");
+        note.className = "wat-inline-transcription";
+        note.setAttribute("role", "note");
+        const heading = document.createElement("strong");
+        const content = document.createElement("div");
+        note.append(heading, content);
+        const container = row.querySelector('[data-testid="msg-container"]') || row.querySelector(".message-in, .message-out") || row;
+        container.append(note);
+      }
+      const heading = item.busy ? "Transcrição em andamento · só neste navegador" : "Transcrição automática · só neste navegador";
+      const content = typeof item.transcription === "string" ? item.transcription || "[Sem fala identificada]" : [item.element.querySelector(".wat-status")?.textContent, item.element.querySelector(".wat-text")?.textContent].filter(Boolean).join("\n");
+      if (note.firstElementChild.textContent !== heading) note.firstElementChild.textContent = heading;
+      if (note.lastElementChild.textContent !== content) note.lastElementChild.textContent = content;
+    }
+  }
+
   function createQueueItem(message, fullId) {
     const element = document.createElement("article");
     element.className = "wat-item";
@@ -1676,6 +1757,7 @@
     if (!statusElement || !textElement) return;
     statusElement.textContent = status;
     textElement.textContent = text;
+    scheduleInlineTranscriptions();
     item.element.querySelector(".wat-copy").hidden = typeof item.transcription !== "string";
     item.element.querySelector(".wat-retry")?.remove();
 

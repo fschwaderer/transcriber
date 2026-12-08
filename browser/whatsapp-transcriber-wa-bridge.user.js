@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber - WA Bridge
 // @namespace    whatsapp-audio-transcriber
-// @version      0.4.2
+// @version      0.4.3
 // @description  Ponte WA-JS para o WhatsApp Audio Transcriber.
 // @match        https://web.whatsapp.com/*
 // @require      https://github.com/wppconnect-team/wa-js/releases/download/nightly/wppconnect-wa.js
@@ -63,12 +63,12 @@
 
   async function audioDetails(message, names = new Map()) {
     const fullId = messageId(message);
-    if (!fullId || !['ptt', 'audio'].includes(message.type) ||
-        message.id?.fromMe === true || message.fromMe === true || fullId.startsWith('true_')) return null;
+    if (!fullId || !['ptt', 'audio'].includes(message.type)) return null;
+    const fromMe = message.id?.fromMe === true || message.fromMe === true || fullId.startsWith('true_');
     const remote = serializedId(message.id?.remote) || fullId.split('_')[1] || '';
     const contactId = serializedId(message.author) || remote;
-    const contactName = await resolveContactName(contactId, contactId.split('@')[0] || 'Contato desconhecido', names);
-    return { fullId, contactName, type: message.type, duration: message.duration,
+    const contactName = fromMe ? 'Você' : await resolveContactName(contactId, contactId.split('@')[0] || 'Contato desconhecido', names);
+    return { fullId, contactName, fromMe, type: message.type, duration: message.duration,
       timestamp: Number(message.t ?? message.timestamp) || 0 };
   }
 
@@ -76,7 +76,7 @@
     sendBridgeMessage({
       source: 'wat-wa-bridge',
       action: 'ready',
-      bridgeVersion: '0.4.2',
+      bridgeVersion: '0.4.3',
       version: WPP.version
     });
   }
@@ -116,7 +116,7 @@
     }
 
     if (event.data.action === 'status') {
-      sendBridgeMessage({ source: 'wat-wa-bridge', action: 'bridge-status', ready, bridgeVersion: '0.4.2' });
+      sendBridgeMessage({ source: 'wat-wa-bridge', action: 'bridge-status', ready, bridgeVersion: '0.4.3' });
       if (ready) announceReady();
       return;
     }
