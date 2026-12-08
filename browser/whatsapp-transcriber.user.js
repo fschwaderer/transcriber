@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber
 // @namespace    whatsapp-audio-transcriber
-// @version      0.8.0
+// @version      0.8.1
 // @description  Envia áudios recebidos no WhatsApp Web para transcrição local.
 // @match        https://web.whatsapp.com/*
 // @connect      127.0.0.1
@@ -20,7 +20,7 @@
   const API_URL = "http://127.0.0.1:3210/transcribe";
   const DIAGNOSTICS_URL = "http://127.0.0.1:3210/diagnostics";
   const SETTINGS_URL = "http://127.0.0.1:3210/settings";
-  const UI_VERSION = "0.8.0";
+  const UI_VERSION = "0.8.1";
   let includeOwnAudios = typeof GM_getValue === "function" && GM_getValue("transcribe-own-audios", false) === true;
   const DEBUG = true;
   const processedMessages = new Set();
@@ -28,6 +28,10 @@
   let processingQueue = false;
   const pendingDownloads = new Map();
   const queueItems = new Map();
+  const inlineNotes = new Map();
+  const inlineAliases = new Map();
+  const inlineResolutionRequests = new Map();
+  const inlineResolutionAttempts = new Set();
   const historyAudios = new Map();
   let historyPage = null;
   let historyRequest = null;
@@ -413,7 +417,8 @@
       #wat-own-audios { font-size: 10px; font-weight: bold; }
       #wat-own-audios[aria-pressed="true"] { background: #198754; border-color: #198754; color: white; }
       #wat-own-audios-status { font: 11px/1.4 Arial, sans-serif; color: #444; }
-      .wat-inline-transcription { display: block; flex: 1 0 100%; min-width: 0; max-width: 100%; margin-top: 7px; padding: 8px 10px; border-top: 1px solid #91a99e; border-radius: 5px; background: var(--incoming-background, #f0f5f2); color: var(--message-primary, #20342d); font: 13px/1.5 Arial, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
+      .wat-inline-host { flex-wrap: wrap !important; overflow: visible !important; height: auto !important; max-height: none !important; }
+      .wat-inline-transcription { display: block !important; position: relative !important; flex: 0 0 100%; grid-column: 1 / -1; order: 999; width: 100%; min-width: 0; max-width: 100%; height: auto !important; max-height: none !important; overflow: visible !important; margin-top: 7px; padding: 8px 10px; border-top: 1px solid #91a99e; border-radius: 5px; background: var(--incoming-background, #f0f5f2); color: var(--message-primary, #20342d); font: 13px/1.5 Arial, sans-serif; white-space: pre-wrap; overflow-wrap: anywhere; user-select: text; }
       .wat-inline-transcription strong { display: block; margin-bottom: 4px; font-size: 11px; opacity: .8; }
       #wat-quick-export-status { font: 11px/1.4 Arial, sans-serif; color: #444; cursor: default; user-select: text; }
       #wat-settings[hidden] { display: none; }
@@ -680,6 +685,7 @@
         <dl>
           <dt>Backend</dt><dd id="wat-connection">Verificando…</dd>
           <dt>WhatsApp</dt><dd id="wat-wa-status">WhatsApp: verificando ponte…</dd>
+          <dt>Na conversa</dt><dd id="wat-inline-status">Aguardando transcrições.</dd>
           <dt>Motor</dt><dd id="wat-worker-status">Aguardando backend</dd>
           <dt>Modelo atual</dt><dd id="wat-current-model">—</dd>
           <dt>Execução</dt><dd id="wat-device">—</dd>
@@ -1025,7 +1031,7 @@
     });
   };
   const inlineObserver = new MutationObserver(scheduleInlineTranscriptions);
-  inlineObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-id"] });
+  inlineObserver.observe(document.body, { childList: true, subtree: true, attributes: true, attributeFilter: ["data-id", "data-message-id", "data-msg-id"] });
   scheduleInlineTranscriptions();
   setInterval(syncActiveChat, 350);
   log("", "Interface iniciada; aguardando a ponte WA-JS");
@@ -1306,6 +1312,8 @@
     if (key === activeChatKey) return false;
     activeChatKey = key;
     chatEpoch++;
+    inlineAliases.clear();
+    inlineResolutionAttempts.clear();
     quickExport?.cancel();
     if (historyRequest) {
       clearTimeout(historyRequest.timeout);
@@ -1677,35 +1685,84 @@
     return `${Math.floor(value / 60)}:${String(Math.floor(value % 60)).padStart(2, "0")}`;
   }
 
+  function inlineMessageKey(value) {
+    const match = /^(true|false)_([^_]+)_([^_]+)(?:_.*)?$/.exec(String(value || ""));
+    return match ? { direction: match[1], remote: match[2].replace(/@s\.whatsapp\.net$/, "@c.us"), stanza: match[3] } : null;
+  }
+
+  function requestInlineResolution(rows) {
+    const unresolved = rows.filter((row) => !inlineResolutionAttempts.has(JSON.stringify(row))).slice(0, 40);
+    for (const row of unresolved) {
+      inlineResolutionAttempts.add(JSON.stringify(row));
+      if (inlineResolutionAttempts.size > 1000) inlineResolutionAttempts.delete(inlineResolutionAttempts.values().next().value);
+    }
+    if (!unresolved.length) return;
+    const requestId = crypto.randomUUID();
+    const timeout = setTimeout(() => inlineResolutionRequests.delete(requestId), 10000);
+    inlineResolutionRequests.set(requestId, { rows: unresolved, timeout, epoch: chatEpoch });
+    sendBridgeRequest({ source: "wat-ui", action: "resolve-dom-message-ids", requestId, rows: unresolved });
+  }
+
   function renderInlineTranscriptions() {
-    const main = document.querySelector("#main");
-    if (!main) return;
-    for (const row of main.querySelectorAll("[data-id]")) {
-      const fullId = row.getAttribute("data-id");
-      if ([...row.querySelectorAll("[data-id]")].some((child) => child.getAttribute("data-id") === fullId)) continue;
-      const notes = [...row.querySelectorAll(".wat-inline-transcription")].filter((note) => note.closest("[data-id]") === row);
-      const item = queueItems.get(fullId);
+    const root = document.querySelector('#main, [data-testid="conversation-panel-body"], [data-testid="conversation-panel-wrapper"], [data-testid="conversation-panel-messages"], [role="main"]') || document.body;
+    const selector = "[data-id], [data-message-id], [data-msg-id]";
+    const domId = (row) => row.getAttribute("data-id") || row.getAttribute("data-message-id") || row.getAttribute("data-msg-id");
+    const live = new Set();
+    const unresolved = [];
+    const indexed = [...queueItems.values()].map((item) => ({ item, key: inlineMessageKey(item.fullId) }));
+    let visibleRows = 0;
+    for (const row of root?.querySelectorAll(selector) || []) {
+      if (row.closest('#wat-panel, .wat-modal-layer, .wat-inline-transcription, [data-testid="quoted-message"], [data-testid="quoted-message-container"]')) continue;
+      const id = domId(row);
+      if ([...row.querySelectorAll(selector)].some((child) => domId(child) === id)) continue;
+      visibleRows++;
+      const key = inlineMessageKey(id);
+      let item = queueItems.get(id) || queueItems.get(inlineAliases.get(id));
+      if (!item && key) {
+        const matches = indexed.filter((entry) => entry.key && entry.key.direction === key.direction && entry.key.remote === key.remote && entry.key.stanza === key.stanza);
+        if (matches.length === 1) item = matches[0].item;
+      }
       if (!item) {
-        for (const note of notes) note.remove();
+        const candidates = indexed.filter((entry) => entry.key && (key ? entry.key.direction === key.direction && entry.key.stanza === key.stanza : entry.key.stanza === id)).map((entry) => entry.item.fullId);
+        if (candidates.length) unresolved.push({ domId: id, candidates: candidates.slice(0, 4) });
         continue;
       }
-      let note = notes.shift();
-      for (const duplicate of notes) duplicate.remove();
-      if (!note) {
-        note = document.createElement("section");
+      live.add(row);
+      // O contêiner de áudio tem altura fixa e overflow:hidden em algumas versões.
+      // Insere como último bloco da mensagem, fora do player e do msg-container.
+      const host = row.closest(".message-in, .message-out") || row.querySelector(".message-in, .message-out") || row;
+      let entry = inlineNotes.get(row);
+      if (entry && (entry.itemId !== item.fullId || entry.host !== host)) {
+        entry.note.remove();
+        if (!entry.host.querySelector(".wat-inline-transcription")) entry.host.classList.remove("wat-inline-host");
+        entry = null;
+      }
+      if (!entry) {
+        const note = document.createElement("section");
         note.className = "wat-inline-transcription";
         note.setAttribute("role", "note");
-        const heading = document.createElement("strong");
-        const content = document.createElement("div");
-        note.append(heading, content);
-        const container = row.querySelector('[data-testid="msg-container"]') || row.querySelector(".message-in, .message-out") || row;
-        container.append(note);
+        entry = { note, itemId: item.fullId, host };
+        inlineNotes.set(row, entry);
       }
+      const { note } = entry;
+      if (note.children.length !== 2) note.replaceChildren(document.createElement("strong"), document.createElement("div"));
+      host.classList.add("wat-inline-host");
+      if (note.parentElement !== host || (host.lastElementChild !== note && !host.lastElementChild?.classList.contains("wat-inline-transcription"))) host.append(note);
       const heading = item.busy ? "Transcrição em andamento · só neste navegador" : "Transcrição automática · só neste navegador";
       const content = typeof item.transcription === "string" ? item.transcription || "[Sem fala identificada]" : [item.element.querySelector(".wat-status")?.textContent, item.element.querySelector(".wat-text")?.textContent].filter(Boolean).join("\n");
       if (note.firstElementChild.textContent !== heading) note.firstElementChild.textContent = heading;
       if (note.lastElementChild.textContent !== content) note.lastElementChild.textContent = content;
     }
+    for (const [row, entry] of inlineNotes) {
+      if (live.has(row)) continue;
+      entry.note.remove();
+      if (!entry.host.querySelector(".wat-inline-transcription")) entry.host.classList.remove("wat-inline-host");
+      inlineNotes.delete(row);
+    }
+    requestInlineResolution(unresolved);
+    const status = document.querySelector("#wat-inline-status");
+    const summary = live.size ? `${live.size} transcrição(ões) na conversa aberta.` : `${visibleRows} mensagem(ns) visível(is); nenhuma transcrição associada nesta conversa.`;
+    if (status && status.textContent !== summary) status.textContent = summary;
   }
 
   function createQueueItem(message, fullId) {
@@ -2057,6 +2114,20 @@
 
   function handleBridgeMessage(event) {
     if (event.data?.source !== "wat-wa-bridge") return;
+
+    if (event.data.action === "resolve-dom-message-ids-result") {
+      const pending = inlineResolutionRequests.get(event.data.requestId);
+      if (!pending) return;
+      clearTimeout(pending.timeout);
+      inlineResolutionRequests.delete(event.data.requestId);
+      if (pending.epoch !== chatEpoch) return;
+      for (const mapping of Array.isArray(event.data.mappings) ? event.data.mappings : []) {
+        const row = pending.rows.find((entry) => entry.domId === mapping.domId);
+        if (row?.candidates.includes(mapping.fullId) && queueItems.has(mapping.fullId)) inlineAliases.set(mapping.domId, mapping.fullId);
+      }
+      scheduleInlineTranscriptions();
+      return;
+    }
 
     if (event.data.action === "request-progress") {
       const { requestId, message } = event.data;

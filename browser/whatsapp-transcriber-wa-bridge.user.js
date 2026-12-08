@@ -1,7 +1,7 @@
 // ==UserScript==
 // @name         WhatsApp Audio Transcriber - WA Bridge
 // @namespace    whatsapp-audio-transcriber
-// @version      0.4.3
+// @version      0.4.4
 // @description  Ponte WA-JS para o WhatsApp Audio Transcriber.
 // @match        https://web.whatsapp.com/*
 // @require      https://github.com/wppconnect-team/wa-js/releases/download/nightly/wppconnect-wa.js
@@ -76,7 +76,7 @@
     sendBridgeMessage({
       source: 'wat-wa-bridge',
       action: 'ready',
-      bridgeVersion: '0.4.3',
+      bridgeVersion: '0.4.4',
       version: WPP.version
     });
   }
@@ -116,8 +116,38 @@
     }
 
     if (event.data.action === 'status') {
-      sendBridgeMessage({ source: 'wat-wa-bridge', action: 'bridge-status', ready, bridgeVersion: '0.4.3' });
+      sendBridgeMessage({ source: 'wat-wa-bridge', action: 'bridge-status', ready, bridgeVersion: '0.4.4' });
       if (ready) announceReady();
+      return;
+    }
+
+    if (event.data.action === 'resolve-dom-message-ids') {
+      const rows = Array.isArray(event.data.rows) ? event.data.rows.slice(0, 40) : [];
+      const mappings = [];
+      const normalizeChat = value => serializedId(value).replace(/@s\.whatsapp\.net$/, '@c.us');
+      if (ready && typeof WPP.chat.getMessageById === 'function') {
+        await Promise.all(rows.map(async row => {
+          if (typeof row.domId !== 'string' || !Array.isArray(row.candidates)) return;
+          try {
+            const serialized = /^(true|false)_/.test(row.domId);
+            const visible = serialized ? await withTimeout(() => WPP.chat.getMessageById(row.domId), 1500, 'Mensagem não localizada.') : null;
+            const activeChat = normalizeChat(WPP.chat.getActiveChat()?.id);
+            for (const candidate of row.candidates.slice(0, 4)) {
+              if (typeof candidate !== 'string') continue;
+              if (visible && messageId(visible) === candidate) { mappings.push({ domId: row.domId, fullId: candidate }); break; }
+              const message = await withTimeout(() => WPP.chat.getMessageById(candidate), 1500, 'Mensagem não localizada.');
+              const canonical = messageId(message);
+              const sameMessage = visible && (message === visible || (canonical && canonical === messageId(visible)));
+              const inActiveChat = activeChat && normalizeChat(message.chat?.id || message.id?.remote || canonical?.split('_')[1]) === activeChat;
+              const stanza = typeof message.id?.id === 'string' ? message.id.id : canonical?.split('_')[2];
+              if (sameMessage || (!serialized && inActiveChat && stanza === row.domId)) {
+                mappings.push({ domId: row.domId, fullId: candidate }); break;
+              }
+            }
+          } catch { /* Não associa um ID sem confirmação da ponte. */ }
+        }));
+      }
+      sendBridgeMessage({ source: 'wat-wa-bridge', action: 'resolve-dom-message-ids-result', requestId, mappings });
       return;
     }
 
